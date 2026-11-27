@@ -26,23 +26,24 @@ const ease = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
 const seg = (p, a, b) => clamp((p - a) / (b - a), 0, 1)
 
 // ---------------------------------------------------------------- styles + DOM
+const LOCKUP = (size = 30) => `<span class="hw-lock"><svg width="${size}" height="${size}" viewBox="0 0 96 96" aria-hidden="true"><path d="M14 32V14h18M64 14h18v18M82 64v18H64M32 82H14V64" fill="none" stroke="#ECEEF3" stroke-width="7" stroke-linecap="square"/><path d="M61.4 34.6A19 19 0 1 0 61.4 61.4" fill="none" stroke="#3B6EF5" stroke-width="12"/></svg><span class="hw-word" style="font-size:${size * 0.83}px">CardHQ</span></span>`
 const CSS = `
-.hw{position:fixed;inset:0;z-index:2000;background:${INK};color:${BONE};font-family:Jost,system-ui,sans-serif;transition:opacity .8s ease}
+.hw{position:fixed;inset:0;z-index:2000;background:${INK};color:${BONE};font-family:Inter,system-ui,sans-serif;transition:opacity .8s ease}
 .hw canvas{position:fixed;inset:0;width:100%!important;height:100%!important;display:block}
 .hw-scroll{position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none}
 .hw-scroll::-webkit-scrollbar{display:none}
 .hw-spacer{height:900vh}
 .hw-ui{position:fixed;inset:0;pointer-events:none}
 .hw-top{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;justify-content:space-between;padding:22px 28px}
-.hw-mark{font:600 13px Jost,sans-serif;letter-spacing:.32em;text-transform:uppercase}
-.hw-btn{pointer-events:auto;background:none;border:1px solid rgba(242,237,228,.28);color:${BONE};font:500 12px Jost,sans-serif;letter-spacing:.2em;text-transform:uppercase;padding:10px 16px;border-radius:999px;cursor:pointer;transition:background .2s,border-color .2s}
+.hw-lock{display:inline-flex;align-items:center;gap:12px}.hw-word{font-family:Inter,system-ui,sans-serif;font-weight:800;line-height:1;letter-spacing:-.03em;color:#ECEEF3}
+.hw-btn{pointer-events:auto;background:none;border:1px solid rgba(242,237,228,.28);color:${BONE};font:500 12px Inter,system-ui,sans-serif;letter-spacing:.2em;text-transform:uppercase;padding:10px 16px;border-radius:999px;cursor:pointer;transition:background .2s,border-color .2s}
 .hw-btn:hover{background:rgba(242,237,228,.08);border-color:rgba(242,237,228,.6)}
 .hw-btn.solid{background:${BONE};color:${INK};border-color:${BONE}}
 .hw-btn.solid:hover{background:#fff}
 .hw-row{display:flex;gap:10px}
 .hw-ch{position:absolute;left:clamp(20px,5vw,72px);bottom:clamp(70px,12vh,130px);max-width:min(900px,88vw)}
-.hw-ch h2{font-family:'Bodoni Moda',Didot,serif;font-weight:500;font-size:clamp(46px,8.4vw,128px);line-height:.92;letter-spacing:-.02em;margin:0;font-style:italic}
-.hw-ch p{font:300 clamp(15px,1.5vw,19px)/1.5 Jost,sans-serif;margin:18px 0 0;opacity:0;transform:translateY(10px);transition:opacity .6s .35s,transform .6s .35s;color:rgba(242,237,228,.82);max-width:520px}
+.hw-ch h2{font-family:'Barlow Condensed','Arial Narrow',sans-serif;font-weight:800;text-transform:uppercase;font-size:clamp(56px,10vw,150px);line-height:.88;letter-spacing:0;margin:0}
+.hw-ch p{font:300 clamp(15px,1.5vw,19px)/1.5 Inter,system-ui,sans-serif;margin:18px 0 0;opacity:0;transform:translateY(10px);transition:opacity .6s .35s,transform .6s .35s;color:rgba(242,237,228,.82);max-width:520px}
 .hw-ch.on p{opacity:1;transform:none}
 .hw-ch .l{display:inline-block;opacity:0;transform:translateY(.55em) rotate(4deg);filter:blur(8px);transition:opacity .5s,transform .7s cubic-bezier(.2,.8,.2,1),filter .6s}
 .hw-ch.on .l{opacity:1;transform:none;filter:none}
@@ -50,21 +51,21 @@ const CSS = `
 .hw-ch .cta{margin-top:26px;opacity:0;transition:opacity .6s .9s}
 .hw-ch.on .cta{opacity:1}
 .hw-ch:not(.on) .cta{pointer-events:none}
-.hw-hint{position:absolute;left:50%;bottom:26px;transform:translateX(-50%);font:500 11px Jost,sans-serif;letter-spacing:.3em;text-transform:uppercase;opacity:.7;transition:opacity .5s;text-align:center}
+.hw-hint{position:absolute;left:50%;bottom:26px;transform:translateX(-50%);font:500 11px Inter,system-ui,sans-serif;letter-spacing:.3em;text-transform:uppercase;opacity:.7;transition:opacity .5s;text-align:center}
 .hw-hint i{display:block;width:1px;height:34px;margin:10px auto 0;background:linear-gradient(${BONE},transparent);animation:hwdrip 1.8s infinite}
 @keyframes hwdrip{0%{transform:scaleY(0);transform-origin:top}50%{transform:scaleY(1);transform-origin:top}51%{transform-origin:bottom}100%{transform:scaleY(0);transform-origin:bottom}}
 .hw-gate{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;background:radial-gradient(ellipse at 50% 60%,rgba(31,95,148,.22),${INK} 62%);pointer-events:auto;transition:opacity 1s ease}
-.hw-gate h1{font-family:'Bodoni Moda',Didot,serif;font-style:italic;font-weight:500;font-size:clamp(52px,10vw,148px);line-height:.9;margin:18px 0 10px;letter-spacing:-.02em}
-.hw-gate p{font:300 17px/1.5 Jost,sans-serif;color:rgba(242,237,228,.75);margin:0 0 34px}
+.hw-gate h1{font-family:'Barlow Condensed','Arial Narrow',sans-serif;font-weight:800;text-transform:uppercase;font-size:clamp(60px,11vw,160px);line-height:.88;margin:26px 0 12px}
+.hw-gate p{font:300 17px/1.5 Inter,system-ui,sans-serif;color:rgba(242,237,228,.75);margin:0 0 34px}
 .hw-gate .hw-row{flex-wrap:wrap;justify-content:center}
-.hw-gate .skip{margin-top:26px;font:400 12px Jost,sans-serif;letter-spacing:.14em;color:rgba(242,237,228,.55);background:none;border:0;cursor:pointer;text-decoration:underline;text-underline-offset:4px}
+.hw-gate .skip{margin-top:26px;font:400 12px Inter,system-ui,sans-serif;letter-spacing:.14em;color:rgba(242,237,228,.55);background:none;border:0;cursor:pointer;text-decoration:underline;text-underline-offset:4px}
 .hw-panel{position:absolute;left:50%;bottom:clamp(18px,4vh,40px);transform:translate(-50%,16px);opacity:0;pointer-events:none;transition:opacity .45s,transform .45s;display:flex;align-items:center;gap:22px;flex-wrap:wrap;justify-content:center;background:rgba(5,4,4,.72);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(242,237,228,.14);border-radius:18px;padding:16px 20px;max-width:92vw}
 .hw-panel.on{opacity:1;transform:translate(-50%,0);pointer-events:auto}
-.hw-panel b{display:block;font:500 italic 24px 'Bodoni Moda',serif}
-.hw-panel span{font:400 13px Jost,sans-serif;color:rgba(242,237,228,.65);letter-spacing:.04em}
+.hw-panel b{display:block;font:800 26px 'Barlow Condensed',sans-serif;text-transform:uppercase}
+.hw-panel span{font:400 13px Inter,system-ui,sans-serif;color:rgba(242,237,228,.65);letter-spacing:.04em}
 .hw-panel a{text-decoration:none}
-.hw-zname{position:absolute;right:clamp(20px,5vw,72px);top:84px;text-align:right;font:500 11px Jost,sans-serif;letter-spacing:.28em;text-transform:uppercase;opacity:0;transition:opacity .5s}
-.hw-zname b{display:block;font:500 italic 22px 'Bodoni Moda',serif;letter-spacing:0;text-transform:none;margin-top:6px}
+.hw-zname{position:absolute;right:clamp(20px,5vw,72px);top:84px;text-align:right;font:500 11px Inter,system-ui,sans-serif;letter-spacing:.28em;text-transform:uppercase;opacity:0;transition:opacity .5s}
+.hw-zname b{display:block;font:800 24px 'Barlow Condensed',sans-serif;letter-spacing:0;margin-top:6px}
 @media (max-width:640px){.hw-top{padding:16px}.hw-mark{font-size:11px}.hw-btn{padding:9px 12px;font-size:11px}.hw-zname{top:64px}}
 `
 
@@ -78,7 +79,7 @@ const CHAPTERS = [
   { a: 0.38, b: 0.53, h: 'No holes.', p: 'Sets are repaired against TCDB until every row is there.' },
   { a: 0.57, b: 0.71, h: 'Counted.', p: 'Check cards off and watch the set close. Free, always.' },
   { a: 0.79, b: 0.9, h: 'One set at a time.', p: 'Hover the wall — he’s watching the same screen you are.' },
-  { a: 0.935, b: 1.01, h: 'Card HQ', p: 'Every set. All the way down.', cta: true },
+  { a: 0.935, b: 1.01, h: 'CardHQ', p: 'Every set. All the way down.', cta: true },
 ]
 
 // ---------------------------------------------------------------- page textures
@@ -97,31 +98,31 @@ function drawPage(set) {
   g.fillStyle = '#0B0E17'; g.fillRect(0, 0, PAGE_W, PAGE_H)
   // nav
   g.fillStyle = '#0F1320'; g.fillRect(0, 0, PAGE_W, 64)
-  g.fillStyle = '#ECEEF3'; g.font = '700 24px Jost'; g.fillText('CardHQ', 28, 41)
-  g.fillStyle = '#8A93A8'; g.font = '500 13px Jost'; g.fillText('SETS    PLAYERS    MY PC    THE GRID', 300, 39)
+  g.fillStyle = '#ECEEF3'; g.font = '800 24px Inter'; g.fillText('CardHQ', 28, 41)
+  g.fillStyle = '#8A93A8'; g.font = '500 13px Inter'; g.fillText('SETS    PLAYERS    MY PC    THE GRID', 300, 39)
   g.fillStyle = '#232A3E'; g.fillRect(0, 64, PAGE_W, 1)
   // hero
   let y = 118
-  g.fillStyle = '#7FA2FF'; g.font = '600 14px Jost'; g.fillText(`${set.sport.toUpperCase()}  ·  CHECKLIST`, 28, y)
-  g.fillStyle = BONE; g.font = 'italic 500 50px "Bodoni Moda"'
+  g.fillStyle = '#7FA2FF'; g.font = '600 14px Inter'; g.fillText(`${set.sport.toUpperCase()}  ·  CHECKLIST`, 28, y)
+  g.fillStyle = '#ECEEF3'; g.font = '800 58px "Barlow Condensed"'
   for (const line of wrap(g, set.name, PAGE_W - 56)) { y += 56; g.fillText(line, 28, y) }
   y += 54
-  g.font = '600 38px Jost'; g.fillStyle = '#ECEEF3'; g.fillText(set.total.toLocaleString(), 28, y)
+  g.font = '600 38px Inter'; g.fillStyle = '#ECEEF3'; g.fillText(set.total.toLocaleString(), 28, y)
   g.fillText(String(set.sections), 300, y)
-  g.font = '500 12px Jost'; g.fillStyle = '#8A93A8'; g.fillText('CARDS', 28, y + 22); g.fillText('SECTIONS', 300, y + 22)
+  g.font = '500 12px Inter'; g.fillStyle = '#8A93A8'; g.fillText('CARDS', 28, y + 22); g.fillText('SECTIONS', 300, y + 22)
   y += 56
   const pct = 0.2 + hash(set.slug) * 0.6
   g.fillStyle = '#1A1F31'; roundRect(g, 28, y, PAGE_W - 56, 10, 5); g.fill()
   g.fillStyle = '#3B6EF5'; roundRect(g, 28, y, (PAGE_W - 56) * pct, 10, 5); g.fill()
-  g.fillStyle = '#A1A1AA'; g.font = '400 13px Jost'; g.fillText(`Collected ${Math.round(pct * 100)}%`, 28, y + 32)
+  g.fillStyle = '#A1A1AA'; g.font = '400 13px Inter'; g.fillText(`Collected ${Math.round(pct * 100)}%`, 28, y + 32)
   y += 64
   // sections, repeating until the page is full
   let si = 0
   while (y < PAGE_H - 40) {
     const s = set.rows[si % set.rows.length]; si++
     g.fillStyle = '#121626'; roundRect(g, 20, y, PAGE_W - 40, 46, 10); g.fill()
-    g.fillStyle = '#ECEEF3'; g.font = '600 18px Jost'; g.fillText(s.t.slice(0, 40), 36, y + 30)
-    g.fillStyle = '#8A93A8'; g.font = '500 13px Jost'; const cnt = `${s.c.length} cards`; g.fillText(cnt, PAGE_W - 36 - g.measureText(cnt).width, y + 29)
+    g.fillStyle = '#ECEEF3'; g.font = '600 18px Inter'; g.fillText(s.t.slice(0, 40), 36, y + 30)
+    g.fillStyle = '#8A93A8'; g.font = '500 13px Inter'; const cnt = `${s.c.length} cards`; g.fillText(cnt, PAGE_W - 36 - g.measureText(cnt).width, y + 29)
     y += 58
     for (const [n, p, t] of s.c) {
       if (y > PAGE_H - 40) break
@@ -131,16 +132,16 @@ function drawPage(set) {
       g.fillStyle = on ? '#3B6EF5' : 'transparent'
       roundRect(g, 30, y + 9, 20, 20, 5); if (on) g.fill(); g.stroke()
       if (on) { g.strokeStyle = '#fff'; g.beginPath(); g.moveTo(35, y + 19); g.lineTo(39, y + 23); g.lineTo(46, y + 14); g.stroke() }
-      g.fillStyle = '#8A93A8'; g.font = '500 13px Jost'; g.fillText(n ? '#' + String(n).slice(0, 7) : '—', 64, y + 24)
-      g.fillStyle = '#ECEEF3'; g.font = '500 17px Jost'; const name = p.slice(0, 28); g.fillText(name, 150, y + 25)
+      g.fillStyle = '#8A93A8'; g.font = '500 13px Inter'; g.fillText(n ? '#' + String(n).slice(0, 7) : '—', 64, y + 24)
+      g.fillStyle = '#ECEEF3'; g.font = '500 17px Inter'; const name = p.slice(0, 28); g.fillText(name, 150, y + 25)
       let x = 150 + g.measureText(name).width + 10
       if (h > 0.72 && x < 470) {
         const [lab, col] = CHIPS[Math.floor(hash(p + 'c') * CHIPS.length)]
-        g.font = '600 11px Jost'; const w = g.measureText(lab).width + 14
+        g.font = '600 11px Inter'; const w = g.measureText(lab).width + 14
         g.strokeStyle = col; g.lineWidth = 1.2; roundRect(g, x, y + 10, w, 20, 10); g.stroke()
         g.fillStyle = col; g.fillText(lab, x + 7, y + 24)
       }
-      g.fillStyle = '#6F788C'; g.font = '400 12px Jost'; const tm = (t || '').slice(0, 22); g.fillText(tm, PAGE_W - 30 - g.measureText(tm).width, y + 24)
+      g.fillStyle = '#6F788C'; g.font = '400 12px Inter'; const tm = (t || '').slice(0, 22); g.fillText(tm, PAGE_W - 30 - g.measureText(tm).width, y + 24)
       g.fillStyle = '#161B2A'; g.fillRect(28, y + 37, PAGE_W - 56, 1)
       y += 38
     }
@@ -204,7 +205,7 @@ export async function start(root, { onExit } = {}) {
   // fonts
   if (!document.getElementById('hw-fonts')) {
     const l = document.createElement('link'); l.id = 'hw-fonts'; l.rel = 'stylesheet'
-    l.href = 'https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400..700;1,6..96,400..700&family=Jost:wght@300;400;500;600;700&display=swap'
+    l.href = 'https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800&family=Inter:wght@300;400;500;600;700;800&display=swap'
     document.head.appendChild(l)
   }
   const style = document.createElement('style'); style.textContent = CSS; document.head.appendChild(style)
@@ -213,13 +214,13 @@ export async function start(root, { onExit } = {}) {
   root.innerHTML = `
     <div class="hw-scroll"><div class="hw-spacer"></div></div>
     <div class="hw-ui">
-      <div class="hw-top"><div class="hw-mark">Card HQ</div><div class="hw-row"><button class="hw-btn" data-sound>Sound off</button><button class="hw-btn" data-skip>Skip intro →</button></div></div>
+      <div class="hw-top">${LOCKUP(30)}<div class="hw-row"><button class="hw-btn" data-sound>Sound off</button><button class="hw-btn" data-skip>Skip intro →</button></div></div>
       ${CHAPTERS.map((c, i) => `<div class="hw-ch" data-ch="${i}"><h2>${letters(c.h)}</h2><p>${c.p}</p>${c.cta ? `<div class="cta hw-row"><button class="hw-btn solid" data-skip>Enter Card HQ</button><button class="hw-btn" data-replay>Back to the top</button></div>` : ''}</div>`).join('')}
       <div class="hw-zname">Now showing<b></b></div>
       <div class="hw-hint">Scroll to descend<i></i></div>
       <div class="hw-panel"><div><b></b><span></span></div><div class="hw-row"><a class="hw-btn solid" data-open href="#">Open checklist →</a><button class="hw-btn" data-close>Back to the well</button></div></div>
       <div class="hw-gate">
-        <div class="hw-mark">Card HQ</div>
+        ${LOCKUP(52)}
         <h1>Into the well.</h1>
         <p>Five thousand checklists, all the way down.</p>
         <div class="hw-row"><button class="hw-btn solid" data-enter="sound">Enter with sound</button><button class="hw-btn" data-enter="quiet">Enter quietly</button></div>
@@ -258,7 +259,7 @@ export async function start(root, { onExit } = {}) {
   // data + textures
   const sets = await fetch('/well/sets.json').then(r => r.json())
   await Promise.race([
-    Promise.all([document.fonts.load('italic 500 50px "Bodoni Moda"'), document.fonts.load('500 17px Jost'), document.fonts.load('700 24px Jost')]),
+    Promise.all([document.fonts.load('800 50px "Barlow Condensed"'), document.fonts.load('500 17px Inter'), document.fonts.load('800 24px Inter')]),
     new Promise(r => setTimeout(r, 2500)),
   ]).catch(() => {})
   if (disposed) return
