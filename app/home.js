@@ -8,6 +8,7 @@ import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, use
 import { Select, Popover, Trigger, Chevron, Check, menuItem, menuHeading, triggerStyle, useIsMobile } from '../components/dropdown'
 import { useAccount, AccountChip, AuthModal, CommunityView } from '../components/community'
 import { CollectionView, useMyCollection } from '../components/collection'
+import { LegalFooter } from '../components/legal'
 import { addWant, removeWant, myWantlist, grailfindrFindUrl, signOutHere, noCardNumber, setOwners, collectionCardN } from '../lib/supa'
 import { FeedbackModal, FeedbackView, useFeedbackAdmin } from '../components/feedback'
 import { FixEditor } from '../components/fix-editor'
@@ -1928,6 +1929,7 @@ export default function Home() {   // rendered by app/page.js (server wrapper th
         </span>
         <span style={{ color: '#8A93A8', fontSize: 12 }}>a Coulter Companies product</span>
       </footer>
+      <LegalFooter />
     </main>
     <BottomLine segments={news.segments} />
     </>
