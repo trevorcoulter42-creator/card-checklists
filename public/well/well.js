@@ -12,6 +12,10 @@ import { RenderPass } from 'https://esm.sh/three@0.170.0/examples/jsm/postproces
 import { UnrealBloomPass } from 'https://esm.sh/three@0.170.0/examples/jsm/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'https://esm.sh/three@0.170.0/examples/jsm/postprocessing/ShaderPass.js'
 import { OutputPass } from 'https://esm.sh/three@0.170.0/examples/jsm/postprocessing/OutputPass.js'
+import { GLTFLoader } from 'https://esm.sh/three@0.170.0/examples/jsm/loaders/GLTFLoader.js'
+
+// Rigged human with an idle cycle (three.js example asset, MIT). The primitive figure stays as a fallback.
+const PERSON_URL = 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r170/examples/models/gltf/Soldier.glb'
 
 const INK = '#050404'
 const BONE = '#f2ede4'
@@ -332,9 +336,11 @@ export async function start(root, { onExit } = {}) {
   const rim = new THREE.PointLight(0xf2ede4, 22, 14, 2); rim.position.set(0, BOTTOM + 2.8, -4.2); scene.add(rim)
 
   const figure = new THREE.Group()
+  let mixer = null
   {
     const mat = new THREE.MeshStandardMaterial({ color: 0x0d0f14, roughness: 0.55, metalness: 0.1 })
-    const add = (geo, x, y, z, rz = 0, sx = 1, sz = 1) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.z = rz; m.scale.set(sx, 1, sz); figure.add(m); return m }
+    const stand = new THREE.Group(); figure.add(stand)
+    const add = (geo, x, y, z, rz = 0, sx = 1, sz = 1) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.z = rz; m.scale.set(sx, 1, sz); stand.add(m); return m }
     add(new THREE.CapsuleGeometry(0.11, 0.78, 4, 10), -0.12, 0.5, 0)
     add(new THREE.CapsuleGeometry(0.11, 0.78, 4, 10), 0.12, 0.5, 0)
     add(new THREE.CapsuleGeometry(0.23, 0.5, 4, 14), 0, 1.22, 0, 0, 1.15, 0.72)
@@ -343,6 +349,21 @@ export async function start(root, { onExit } = {}) {
     add(new THREE.CylinderGeometry(0.06, 0.07, 0.1, 8), 0, 1.58, 0)
     add(new THREE.SphereGeometry(0.135, 20, 16), 0, 1.72, 0.01)
     figure.scale.setScalar(1.55); figure.position.y = BOTTOM
+    new GLTFLoader().load(PERSON_URL, (gltf) => {
+      if (disposed) return
+      const person = gltf.scene
+      person.rotation.y = Math.PI           // model faces -z; the figure group's front is +z
+      person.traverse(o => {
+        if (o.isMesh) {
+          o.frustumCulled = false
+          if (o.material) { o.material.roughness = 0.62; o.material.envMapIntensity = 0.4 }
+        }
+      })
+      figure.remove(stand); figure.add(person)
+      mixer = new THREE.AnimationMixer(person)
+      const idle = gltf.animations.find(a => /idle/i.test(a.name)) || gltf.animations[0]
+      if (idle) mixer.clipAction(idle).play()
+    }, undefined, (e) => console.warn('[well] person model unavailable, using fallback', e))
   }
   scene.add(figure)
 
@@ -552,6 +573,7 @@ export async function start(root, { onExit } = {}) {
     figYaw += dY * (1 - Math.pow(0.08, dt)); figure.rotation.y = figYaw
 
     updateFocus(dt)
+    if (mixer) mixer.update(dt)
 
     // type + hints
     CHAPTERS.forEach((c, i) => chEls[i].classList.toggle('on', !focus && p >= c.a && p <= c.b))
