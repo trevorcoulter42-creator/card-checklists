@@ -56,7 +56,7 @@ const CSS = `
 @keyframes hwdrip{0%{transform:scaleY(0);transform-origin:top}50%{transform:scaleY(1);transform-origin:top}51%{transform-origin:bottom}100%{transform:scaleY(0);transform-origin:bottom}}
 .hw-gate{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;background:radial-gradient(ellipse at 50% 60%,rgba(31,95,148,.22),${INK} 62%);pointer-events:auto;transition:opacity 1s ease}
 .hw-gate h1{font-family:'Barlow Condensed','Arial Narrow',sans-serif;font-weight:800;text-transform:uppercase;font-size:clamp(60px,11vw,160px);line-height:.88;margin:26px 0 12px}
-.hw-gate p{font:300 17px/1.5 Inter,system-ui,sans-serif;color:rgba(242,237,228,.75);margin:0 0 34px}
+.hw-gate p{max-width:560px;font:400 17px/1.6 Inter,system-ui,sans-serif;color:rgba(242,237,228,.75);margin:0 0 34px}
 .hw-gate .hw-row{flex-wrap:wrap;justify-content:center}
 .hw-gate .skip{margin-top:26px;font:400 12px Inter,system-ui,sans-serif;letter-spacing:.14em;color:rgba(242,237,228,.55);background:none;border:0;cursor:pointer;text-decoration:underline;text-underline-offset:4px}
 .hw-panel{position:absolute;left:50%;bottom:clamp(18px,4vh,40px);transform:translate(-50%,16px);opacity:0;pointer-events:none;transition:opacity .45s,transform .45s;display:flex;align-items:center;gap:22px;flex-wrap:wrap;justify-content:center;background:rgba(5,4,4,.72);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(242,237,228,.14);border-radius:18px;padding:16px 20px;max-width:92vw}
@@ -73,13 +73,13 @@ function letters(text) {
   return text.split(' ').map(w => `<span style="white-space:nowrap">${[...w].map((c, i) => `<span class="l">${c}</span>`).join('')}</span>`).join('<span class="sp"></span>')
 }
 
+// Copy is CardHQ's own home-page hero (app/home.js) — keep them in sync.
 const CHAPTERS = [
-  { a: 0.012, b: 0.15, h: 'Every card.', p: '5,000+ checklists, base to one-of-one, top to bottom.' },
-  { a: 0.19, b: 0.34, h: 'Every parallel.', p: 'Refractors, golds, shields, SuperFractors — named, tagged, numbered.' },
-  { a: 0.38, b: 0.53, h: 'No holes.', p: 'Sets are repaired against TCDB until every row is there.' },
-  { a: 0.57, b: 0.71, h: 'Counted.', p: 'Check cards off and watch the set close. Free, always.' },
-  { a: 0.79, b: 0.9, h: 'One set at a time.', p: 'Hover the wall — he’s watching the same screen you are.' },
-  { a: 0.935, b: 1.01, h: 'CardHQ', p: 'Every set. All the way down.', cta: true },
+  { a: 0.012, b: 0.17, h: 'Every Card.', p: 'Searchable checklists for every sports and TCG set.' },
+  { a: 0.21, b: 0.37, h: 'Every Checklist.', p: 'Broken down by base, inserts, parallels and autos.' },
+  { a: 0.41, b: 0.55, h: 'Base. Inserts.', p: '' },
+  { a: 0.59, b: 0.73, h: 'Parallels. Autos.', p: '' },
+  { a: 0.935, b: 1.01, h: 'Every Card. Every Checklist.', p: 'The definitive card set database.', cta: true },
 ]
 
 // ---------------------------------------------------------------- page textures
@@ -215,16 +215,16 @@ export async function start(root, { onExit } = {}) {
     <div class="hw-scroll"><div class="hw-spacer"></div></div>
     <div class="hw-ui">
       <div class="hw-top">${LOCKUP(30)}<div class="hw-row"><button class="hw-btn" data-sound>Sound off</button><button class="hw-btn" data-skip>Skip intro →</button></div></div>
-      ${CHAPTERS.map((c, i) => `<div class="hw-ch" data-ch="${i}"><h2>${letters(c.h)}</h2><p>${c.p}</p>${c.cta ? `<div class="cta hw-row"><button class="hw-btn solid" data-skip>Enter Card HQ</button><button class="hw-btn" data-replay>Back to the top</button></div>` : ''}</div>`).join('')}
+      ${CHAPTERS.map((c, i) => `<div class="hw-ch" data-ch="${i}"><h2>${letters(c.h)}</h2>${c.p ? `<p>${c.p}</p>` : ''}${c.cta ? `<div class="cta hw-row"><button class="hw-btn solid" data-skip>Enter CardHQ</button><button class="hw-btn" data-replay>Back to the top</button></div>` : ''}</div>`).join('')}
       <div class="hw-zname">Now showing<b></b></div>
       <div class="hw-hint">Scroll to descend<i></i></div>
       <div class="hw-panel"><div><b></b><span></span></div><div class="hw-row"><a class="hw-btn solid" data-open href="#">Open checklist →</a><button class="hw-btn" data-close>Back to the well</button></div></div>
       <div class="hw-gate">
         ${LOCKUP(52)}
-        <h1>Into the well.</h1>
-        <p>Five thousand checklists, all the way down.</p>
+        <h1>Every Card.<br>Every Checklist.</h1>
+        <p>Searchable checklists for every sports and TCG set, broken down by base, inserts, parallels and autos.</p>
         <div class="hw-row"><button class="hw-btn solid" data-enter="sound">Enter with sound</button><button class="hw-btn" data-enter="quiet">Enter quietly</button></div>
-        <button class="skip" data-skip>Skip to Card HQ</button>
+        <button class="skip" data-skip>Skip to CardHQ</button>
       </div>
     </div>`
   const $ = s => root.querySelector(s)
