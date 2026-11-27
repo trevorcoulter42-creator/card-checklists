@@ -4,6 +4,7 @@
 // shared links and Google show "2023 Topps Chrome Checklist", not the home page.
 // New kinds of page: add their metadata in lib/meta.js.
 import Home from './home'
+import WellIntro from '../components/well-intro'
 import { pageMeta } from '../lib/meta'
 
 export async function generateMetadata({ searchParams }) {
@@ -11,5 +12,5 @@ export async function generateMetadata({ searchParams }) {
 }
 
 export default function Page() {
-  return <Home />
+  return <><Home /><WellIntro /></>
 }

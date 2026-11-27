@@ -13,7 +13,8 @@ const getJson = async (url) => { try { const r = await fetch(url, { next: { reva
 
 export default async function sitemap() {
   const now = new Date()
-  const out = [{ url: BASE + '/', lastModified: now, changeFrequency: 'daily', priority: 1 }]
+  const out = [{ url: BASE + '/', lastModified: now, changeFrequency: 'daily', priority: 1 },
+    { url: BASE + '/terms', changeFrequency: 'yearly', priority: 0.2 }, { url: BASE + '/privacy', changeFrequency: 'yearly', priority: 0.2 }]
   const seen = new Set()
   const addSet = (slug) => { if (!seen.has(slug)) { seen.add(slug); out.push({ url: BASE + '/?set=' + encodeURIComponent(slug), changeFrequency: 'weekly', priority: 0.7 }) } }
   // public/ may not be bundled with the function on an hourly revalidation: fall back to the deployed copy
