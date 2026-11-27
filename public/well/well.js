@@ -274,7 +274,7 @@ export async function start(root, { onExit } = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' })
   renderer.setPixelRatio(Math.min(devicePixelRatio, mobile ? 1.5 : 1.75))
   renderer.setSize(innerWidth, innerHeight)
-  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.95
   root.insertBefore(renderer.domElement, root.firstChild)
   renderer.domElement.style.pointerEvents = 'none'
   pages.forEach(t => { t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()) })
@@ -286,7 +286,7 @@ export async function start(root, { onExit } = {}) {
 
   // rings of curved screens
   const rings = [], screens = []
-  const bezelMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(BONE).multiplyScalar(2.4), toneMapped: false })
+  const bezelMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(BONE).multiplyScalar(1.5), toneMapped: false })
   for (let i = 0; i < LEVELS; i++) {
     const r = 13 - i * 1.25
     const group = new THREE.Group(); group.position.y = -i * SPACING - 1
@@ -308,7 +308,7 @@ export async function start(root, { onExit } = {}) {
       group.add(m); screens.push(m)
     }
     for (const yy of [SCREEN_H / 2 + 0.35, -SCREEN_H / 2 - 0.35]) {
-      const tor = new THREE.Mesh(new THREE.TorusGeometry(r, 0.025, 6, 160), bezelMat)
+      const tor = new THREE.Mesh(new THREE.TorusGeometry(r, 0.018, 6, 160), bezelMat)
       tor.rotation.x = Math.PI / 2; tor.position.y = yy; group.add(tor)
     }
     scene.add(group); rings.push(group)
@@ -347,7 +347,7 @@ export async function start(root, { onExit } = {}) {
 
   const zMat = new THREE.ShaderMaterial({
     side: THREE.DoubleSide, toneMapped: false, fog: false,
-    uniforms: { mapA: { value: pages[0] }, mapB: { value: pages[1] }, uProg: { value: 0 }, uSlits: { value: 16 }, uRep: { value: 0.32 }, uOffA: { value: 0 }, uOffB: { value: 0 }, uGlow: { value: 1.15 } },
+    uniforms: { mapA: { value: pages[0] }, mapB: { value: pages[1] }, uProg: { value: 0 }, uSlits: { value: 16 }, uRep: { value: 0.32 }, uOffA: { value: 0 }, uOffB: { value: 0 }, uGlow: { value: 1.0 } },
     vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
     fragmentShader: `
       uniform sampler2D mapA, mapB; uniform float uProg, uSlits, uRep, uOffA, uOffB, uGlow; varying vec2 vUv;
@@ -375,7 +375,7 @@ export async function start(root, { onExit } = {}) {
   // post: bloom → output → grain / vignette / speed streaks
   const composer = new EffectComposer(renderer)
   composer.addPass(new RenderPass(scene, camera))
-  const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.85, 0.55, 0.62)
+  const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.4, 0.35, 0.86)
   composer.addPass(bloom)
   composer.addPass(new OutputPass())
   const lens = new ShaderPass({
@@ -385,14 +385,14 @@ export async function start(root, { onExit } = {}) {
       uniform sampler2D tDiffuse; uniform float uTime, uVel; uniform vec2 uRes; varying vec2 vUv;
       float rnd(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)))*43758.5453); }
       void main(){
-        vec2 d = vUv-0.5; float s = uVel*0.075;
+        vec2 d = vUv-0.5; float s = uVel*0.045;
         vec3 c = vec3(0.0);
         for(int i=0;i<12;i++){ float t=float(i)/11.0; vec2 o = d*s*t;
           c.r += texture2D(tDiffuse, vUv-o*1.06).r; c.g += texture2D(tDiffuse, vUv-o).g; c.b += texture2D(tDiffuse, vUv-o*0.94).b; }
         c /= 12.0;
         c *= smoothstep(1.05, 0.3, length(d*vec2(1.0,1.15))*1.25);
         float n = rnd(floor(vUv*uRes) + fract(uTime*7.0)*97.0);
-        c += (n-0.5)*0.07;
+        c += (n-0.5)*0.055;
         gl_FragColor = vec4(c, 1.0);
       }`,
   })
@@ -440,12 +440,12 @@ export async function start(root, { onExit } = {}) {
     f.t = clamp(f.t + f.dir * dt / 0.95, 0, 1)
     const e = ease(f.t)
     const d = 5.2, vh = 2 * d * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), vw = vh * camera.aspect
-    let H = vh * 0.74, W = H * f.m.userData.aspect
+    let H = vh * 0.6, W = H * f.m.userData.aspect
     if (W > vw * 0.9) { W = vw * 0.9; H = W / f.m.userData.aspect }
     const pos = f.mesh.geometry.attributes.position, uv = f.mesh.geometry.attributes.uv
     for (let i = 0; i < pos.count; i++) {
       const u = uv.getX(i), vv = uv.getY(i)
-      flatV.set((u - 0.5) * W, (vv - 0.5) * H + vh * 0.06, -d).applyMatrix4(camera.matrixWorld)
+      flatV.set((u - 0.5) * W, (vv - 0.5) * H + vh * 0.09, -d).applyMatrix4(camera.matrixWorld)
       // unroll: columns flatten in order from the centre outward
       const col = Math.abs(u - 0.5) * 2
       const ce = ease(clamp(e * 1.35 - col * 0.35, 0, 1))
@@ -534,7 +534,7 @@ export async function start(root, { onExit } = {}) {
       const h = hit && hit.distance < 40 ? hit.object : null
       if (h !== hovered) {
         if (hovered) hovered.material.color.setHex(0xd8d8d8)
-        hovered = h; if (hovered) hovered.material.color.setScalar(1.35)
+        hovered = h; if (hovered) hovered.material.color.setScalar(1.15)
         scroller.style.cursor = hovered ? 'pointer' : ''
       }
     }
@@ -558,7 +558,7 @@ export async function start(root, { onExit } = {}) {
     if (audio && !muted) audio.setWind(vel, seg(p, 0, 0.8))
 
     lens.uniforms.uTime.value = time; lens.uniforms.uVel.value = vel
-    bloom.strength = 0.8 + vel * 0.5 + seg(p, 0.92, 1) * 0.5
+    bloom.strength = 0.38 + vel * 0.22 + seg(p, 0.92, 1) * 0.22
     composer.render()
   }
   raf = requestAnimationFrame(tick)
