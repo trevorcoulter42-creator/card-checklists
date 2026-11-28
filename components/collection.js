@@ -15,230 +15,60 @@ import { buildSetIndex, matchRows, parseTcdbTitle } from '../lib/match'
 import { readInstagramExport, instagramQuota, shrinkPhoto, identifyPhoto, instagramRows } from '../lib/instagram'
 import { parseCsv, toCsv, IMPORT_FIELDS, guessMapping, money, yesNo, isoDate } from '../lib/csv'
 import { Select } from './dropdown'
-import { useDialogFocus } from './dialog-focus'
 import { ACCENT, ACCENT_TEXT, display, title, buttonText, eyebrow } from '../lib/theme'
+import {
+  card, btnAccent, btnGhost, btnSmall, input, label, muted, th, td, fmtMoney, plural, TCDB_ORIGINS, OWNED_STATUSES, hasDetails,
+  useMyCollection, StatusChip, Tile, Bars, Progress, Notice, Toggle, Modal, download, urlParam, setUrlParam,
+} from './collection-ui'
+import { CollCtx, useColl, useCollectionActions, AllCards, DetailPanel, EditForm, SoldDialog, PickContainer, PhotoEditHost, Menu, DropDock } from './collection-cards'
+import { Settings } from './collection-settings'
+import { Room, Examine } from './collection-room'
+import { Stats } from './collection-stats'
+import { Upload, useUploader, UploadPill } from './collection-upload'
+import { ScanAssist } from './scan-assist'
+export { useMyCollection, hasDetails }
+// screens still to come are null (left out of the sidebar)
 
-const card = { background: 'linear-gradient(155deg, #121626, #0F1320)', border: '1px solid #232A3E', borderRadius: 14 }
-const btnAccent = { ...buttonText, background: ACCENT, color: '#fff', border: 'none', borderRadius: 10, padding: '10px 18px', cursor: 'pointer', fontSize: 14 }
-const btnGhost = { ...buttonText, background: 'transparent', color: '#A1A1AA', border: '1px solid #232A3E', borderRadius: 10, padding: '9px 16px', cursor: 'pointer', fontSize: 13 }
-const btnSmall = { ...btnGhost, padding: '5px 10px', fontSize: 12, borderRadius: 8 }
-const input = { background: '#0F1320', border: '1px solid #232A3E', borderRadius: 10, color: '#EDEDEF', padding: '10px 12px', fontSize: 14, width: '100%', boxSizing: 'border-box', fontFamily: 'inherit' }
-const label = { display: 'block', color: '#A1A1AA', fontSize: 12, fontWeight: 600, margin: '0 0 5px' }
-const muted = { color: '#8A93A8', fontSize: 13 }
-const th = { padding: '9px 10px', fontWeight: 700, textAlign: 'left', fontSize: 12, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#8A93A8', whiteSpace: 'nowrap' }
-const td = { padding: '8px 10px', verticalAlign: 'middle' }
-const fmtMoney = (n) => n == null || isNaN(n) ? '—' : '$' + (+n).toLocaleString('en-US', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })
-const IRREGULAR = { entry: 'entries', copy: 'copies', match: 'matches' }
-const plural = (n, w) => n.toLocaleString() + ' ' + (n === 1 ? w : IRREGULAR[w] || w + 's')
-const TCDB_ORIGINS = ['https://www.tcdb.com', 'https://tcdb.com']
-// "owned" = in hand (not wanted, not on its way in, not shipped out)
-const OWNED_STATUSES = new Set(['have', 'trade', 'sale', 'in_transaction'])
-// a copy with anything beyond "I have it" (removing it would lose information)
-export const hasDetails = (it) => it.qty > 1 || it.status !== 'have' || !!(it.grader || it.condition || it.serial_no || it.cert_no || it.notes || it.image_url || it.collection_id || it.acquired_on || it.source || (it.tags || []).length) || it.price_paid != null || it.value != null
-
-// ---------------- data hook (shared by My Collection, set pages and player pages) ----------------
-export function useMyCollection(account) {
-  const uid = account.session?.user?.id
-  const [items, setItems] = useState(null)
-  const [collections, setCollections] = useState([])
-  const [wants, setWants] = useState(null)
-  // every load is tied to the account it started for: a late reply after sign-out or an account
-  // switch is dropped (account), and only the newest items load lands (seq)
-  const seq = useRef(0), account_ = useRef(uid)
-  account_.current = uid
-  const forMe = (fn) => async () => { const who = uid; const r = await fn(who); return who === account_.current ? r : Object.assign([], { failed: true }) }
-  const reloadItems = async () => { const my = ++seq.current; const r = await forMe(listItems)(); if (my === seq.current && !r.failed) setItems(r); return r }
-  const reloadCollections = async () => { const r = await forMe(listCollections)(); if (!r.failed) setCollections(r) }
-  const reloadWants = async () => { const r = await forMe(listWants)(); if (!r.failed) setWants(r) }
-  useEffect(() => {
-    seq.current++
-    setItems(null); setCollections([]); setWants(null)
-    if (!uid) return
-    reloadItems(); reloadCollections(); reloadWants()
-  }, [uid]) // eslint-disable-line react-hooks/exhaustive-deps
-  // sets renamed or merged since a card was saved still count under today's slug
-  const [redirects, setRedirects] = useState(null)
-  useEffect(() => { if (uid && !redirects) loadRedirects().then(setRedirects) }, [uid]) // eslint-disable-line react-hooks/exhaustive-deps
-  // card key -> copies owned (set pages, player pages, checklists)
-  const owned = useMemo(() => {
-    const m = new Map()
-    const now = (slug) => { let s = slug; for (let i = 0; i < 5 && redirects && redirects[s]; i++) s = redirects[s]; return s }
-    for (const it of items || []) if (it.set_slug !== UNMATCHED && OWNED_STATUSES.has(it.status)) { const k = cardKey(now(it.set_slug), it.section, it.card_n); m.set(k, (m.get(k) || 0) + (it.qty || 1)) }
-    return m
-  }, [items, redirects])
-  return { uid, items, setItems, collections, wants, owned, reloadItems, reloadCollections, reloadWants }
-}
-
-// ---------------- small pieces ----------------
-function StatusChip({ status }) {
-  const c = STATUS_COLOR[status] || '#8A93A8'
-  return <span style={{ display: 'inline-block', fontSize: 11, fontWeight: 700, letterSpacing: '0.04em', color: c, border: '1px solid ' + c + '55', borderRadius: 999, padding: '2px 8px', whiteSpace: 'nowrap' }}>{STATUS_LABEL[status] || status}</span>
-}
-function Tile({ label: l, value, sub }) {
-  return (
-    <div style={{ ...card, padding: '14px 16px', minWidth: 0 }}>
-      <p style={{ ...eyebrow, color: '#8A93A8', margin: 0 }}>{l}</p>
-      <p style={{ ...title(24), margin: '6px 0 0', color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{value}</p>
-      {sub && <p style={{ ...muted, fontSize: 12, margin: '2px 0 0' }}>{sub}</p>}
-    </div>
-  )
-}
-function Bars({ heading, rows, fmt = (k) => k, onPick }) {
-  if (!rows.length) return null
-  const max = Math.max(...rows.map(r => r[1]))
-  return (
-    <div style={{ ...card, padding: '16px 18px', minWidth: 0 }}>
-      <p style={{ ...eyebrow, color: '#8A93A8', margin: '0 0 10px' }}>{heading}</p>
-      <div style={{ display: 'grid', gap: 7 }}>
-        {rows.map(([k, n]) => (
-          <button key={k} onClick={onPick ? () => onPick(k) : undefined} disabled={!onPick} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 56px', gap: 10, alignItems: 'center', background: 'none', border: 'none', padding: 0, cursor: onPick ? 'pointer' : 'default', textAlign: 'left', fontFamily: 'inherit' }}>
-            <span style={{ minWidth: 0 }}>
-              <span style={{ display: 'block', color: '#D4D4D8', fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{fmt(k)}</span>
-              <span style={{ display: 'block', height: 5, borderRadius: 3, background: '#1A1F31', marginTop: 3 }}><span style={{ display: 'block', height: '100%', borderRadius: 3, width: Math.max(3, 100 * n / max) + '%', background: ACCENT }} /></span>
-            </span>
-            <span style={{ color: '#A1A1AA', fontSize: 13, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{n.toLocaleString()}</span>
-          </button>
-        ))}
-      </div>
-    </div>
-  )
-}
-function Progress({ have, total }) {
-  const pct = total ? Math.min(100, (100 * have) / total) : 0
-  return <div style={{ height: 6, background: '#1A1F31', borderRadius: 4, overflow: 'hidden' }}><div style={{ height: '100%', width: pct + '%', background: pct >= 100 ? '#4ade80' : ACCENT }} /></div>
-}
-function Notice({ children, onClose, tone }) {
-  if (!children) return null
-  return (
-    <div role="status" style={{ ...card, borderColor: tone === 'error' ? '#7f1d1d' : ACCENT, padding: '12px 16px', marginBottom: 16, display: 'flex', gap: 10, alignItems: 'flex-start' }}>
-      <span style={{ flex: 1, color: tone === 'error' ? '#fca5a5' : ACCENT_TEXT, fontWeight: 600, fontSize: 14 }}>{children}</span>
-      {onClose && <button aria-label="Dismiss" onClick={onClose} style={{ background: 'none', border: 'none', color: '#8A93A8', cursor: 'pointer', fontSize: 16 }}>×</button>}
-    </div>
-  )
-}
-function Toggle({ checked, onChange, children, hint }) {
-  return (
-    <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', cursor: 'pointer' }}>
-      <input type="checkbox" checked={!!checked} onChange={(e) => onChange(e.target.checked)} style={{ accentColor: ACCENT, width: 18, height: 18, marginTop: 1, flexShrink: 0 }} />
-      <span><span style={{ color: '#EDEDEF', fontSize: 14, fontWeight: 600 }}>{children}</span>{hint && <span style={{ display: 'block', ...muted, fontSize: 12, marginTop: 2 }}>{hint}</span>}</span>
-    </label>
-  )
-}
-function Modal({ open, onClose, labelText, children, width = 560 }) {
-  const ref = useRef(null)
-  useDialogFocus(ref, open)
-  useEffect(() => {
-    if (!open) return
-    const prev = document.activeElement
-    const onKey = (e) => { if (e.key === 'Escape') onClose() }
-    document.addEventListener('keydown', onKey)
-    return () => { document.removeEventListener('keydown', onKey); if (prev && prev.focus) prev.focus() }
-  }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
-  if (!open) return null
-  return (
-    <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: '#000a', zIndex: 90, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', overflowY: 'auto', padding: '5vh 12px' }}>
-      <div ref={ref} role="dialog" aria-modal="true" aria-label={labelText} onClick={(e) => e.stopPropagation()} style={{ ...card, width: 'min(' + width + 'px, 100%)', padding: 22, position: 'relative', boxSizing: 'border-box' }}>
-        <button aria-label="Close" onClick={onClose} style={{ position: 'absolute', top: 10, right: 10, width: 36, height: 36, background: 'none', border: 'none', color: '#8A93A8', fontSize: 20, cursor: 'pointer', borderRadius: 8 }}>×</button>
-        {children}
-      </div>
-    </div>
-  )
-}
-const download = (name, text, type = 'text/csv;charset=utf-8') => {
-  const url = URL.createObjectURL(new Blob([text], { type }))
-  const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 10000)
-}
-const urlParam = (k) => { try { return new URLSearchParams(window.location.search).get(k) } catch { return null } }
-const setUrlParam = (k, v) => { try { const u = new URL(window.location.href); if (v) u.searchParams.set(k, v); else u.searchParams.delete(k); window.history.replaceState(window.history.state, '', u) } catch {} }
-
-// ---------------- item editor ----------------
-function ItemEditor({ item, collections, uid, onClose, onSaved, onDeleted, onDuplicate }) {
-  const [f, setF] = useState(() => ({ ...item, tags: (item.tags || []).join(', ') }))
-  const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState('')
-  const fileRef = useRef(null)
-  const set = (k) => (e) => setF(x => ({ ...x, [k]: e && e.target ? (e.target.type === 'checkbox' ? e.target.checked : e.target.value) : e }))
-  const save = async () => {
-    setErr(''); setBusy(true)
-    const fields = {
-      collection_id: f.collection_id ? +f.collection_id : null, status: f.status, qty: Math.max(1, Math.min(9999, parseInt(f.qty, 10) || 1)),
-      price_paid: money(f.price_paid), value: money(f.value), value_at: money(f.value) != null && money(f.value) !== (item.value == null ? null : +item.value) ? new Date().toISOString() : item.value_at,
-      condition: f.condition || null, grader: f.grader || null, grade: f.grader ? (f.grade || null) : null, cert_no: f.grader ? (f.cert_no || '').trim().slice(0, 40) || null : null,
-      serial_no: (f.serial_no || '').trim().slice(0, 20) || null, autographed: !!f.autographed, notes: (f.notes || '').trim().slice(0, 2000) || null,
-      tags: String(f.tags || '').split(',').map(t => t.trim()).filter(Boolean).slice(0, 20).map(t => t.slice(0, 40)), acquired_on: isoDate(f.acquired_on), image_url: f.image_url || null,
-    }
-    const { data, error } = await updateItem(item.id, fields)
-    setBusy(false)
-    if (error) { setErr('Couldn’t save — ' + error.message); return }
-    onSaved(data)
-  }
-  const unmatched = item.set_slug === UNMATCHED
-  return (
-    <Modal open onClose={onClose} labelText="Edit card">
-      <p style={{ ...muted, margin: '0 40px 2px 0' }}>{item.set_name || item.set_slug}{item.section && !/^base( set)?$/i.test(item.section) ? ' · ' + item.section : ''}</p>
-      <h3 style={{ ...title(22), margin: '0 40px 14px 0', color: '#fff' }}>{noCardNumber(item.card_n) || String(item.card_n).startsWith('—') ? '' : '#' + item.card_n + ' '}{item.player}</h3>
-      {unmatched && <Notice tone="error">Not matched to a Card HQ checklist yet — it’s saved as imported and will be matched when the set is added (My Collection → Import → Re-match).</Notice>}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
-        <div><span style={label}>Status</span><Select ariaLabel="Status" value={f.status} onChange={set('status')} width={240} style={{ width: '100%' }} options={STATUSES} /></div>
-        <div><span style={label}>Collection</span><Select ariaLabel="Collection" value={f.collection_id || ''} onChange={set('collection_id')} width={240} style={{ width: '100%' }} options={[['', 'Unfiled'], ...collections.map(c => [String(c.id), c.name])]} /></div>
-        <div><label style={label} htmlFor="ie-qty">Quantity</label><input id="ie-qty" style={input} type="number" min="1" max="9999" value={f.qty} onChange={set('qty')} /></div>
-        <div><label style={label} htmlFor="ie-paid">Price paid ($)</label><input id="ie-paid" style={input} inputMode="decimal" value={f.price_paid ?? ''} onChange={set('price_paid')} /></div>
-        <div><label style={label} htmlFor="ie-val">Value ($)</label><input id="ie-val" style={input} inputMode="decimal" value={f.value ?? ''} onChange={set('value')} /></div>
-        <div><label style={label} htmlFor="ie-acq">Date acquired</label><input id="ie-acq" style={input} type="date" value={f.acquired_on || ''} onChange={set('acquired_on')} /></div>
-        <div><span style={label}>Condition (raw)</span><Select ariaLabel="Condition" value={f.condition || ''} onChange={set('condition')} width={240} style={{ width: '100%' }} options={[['', '—'], ...CONDITIONS.map(c => [c, c])]} /></div>
-        <div><span style={label}>Grader</span><Select ariaLabel="Grader" value={f.grader || ''} onChange={set('grader')} width={240} style={{ width: '100%' }} options={[['', 'Raw (not graded)'], ...GRADERS.map(c => [c, c])]} /></div>
-        {f.grader && <div><span style={label}>Grade</span><Select ariaLabel="Grade" value={f.grade || ''} onChange={set('grade')} width={240} style={{ width: '100%' }} options={[['', '—'], ...GRADES.map(c => [c, c])]} /></div>}
-        {f.grader && <div><label style={label} htmlFor="ie-cert">Cert #</label><input id="ie-cert" style={input} maxLength={40} value={f.cert_no || ''} onChange={set('cert_no')} /></div>}
-        <div><label style={label} htmlFor="ie-sn">Serial # (e.g. 12/99)</label><input id="ie-sn" style={input} maxLength={20} value={f.serial_no || ''} onChange={set('serial_no')} /></div>
-        <div style={{ display: 'flex', alignItems: 'flex-end', paddingBottom: 10 }}><Toggle checked={f.autographed} onChange={set('autographed')}>Autographed</Toggle></div>
-      </div>
-      <label style={{ ...label, marginTop: 12 }} htmlFor="ie-tags">Tags (comma separated)</label>
-      <input id="ie-tags" style={input} value={f.tags} onChange={set('tags')} placeholder="PC, signed in person, binder 3" />
-      <label style={{ ...label, marginTop: 12 }} htmlFor="ie-notes">Notes</label>
-      <textarea id="ie-notes" style={{ ...input, minHeight: 70, resize: 'vertical' }} maxLength={2000} value={f.notes || ''} onChange={set('notes')} />
-      <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 12, flexWrap: 'wrap' }}>
-        {f.image_url ? <a href={f.image_url} target="_blank" rel="noreferrer"><img src={f.image_url} alt="Your photo of this card" style={{ height: 72, borderRadius: 6, border: '1px solid #232A3E' }} /></a> : null}
-        <input ref={fileRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={async (e) => {
-          const file = e.target.files?.[0]; e.target.value = ''
-          if (!file) return
-          setBusy(true); const { url, error } = await uploadCardImage(uid, file); setBusy(false)
-          if (error) setErr('Couldn’t upload — ' + error.message); else setF(x => ({ ...x, image_url: url }))
-        }} />
-        <button style={btnSmall} onClick={() => fileRef.current?.click()}>{f.image_url ? 'Replace photo' : '+ Photo'}</button>
-        {f.image_url && <button style={btnSmall} onClick={() => setF(x => ({ ...x, image_url: null }))}>Remove photo</button>}
-        {!unmatched && <a href={grailfindrFindUrl({ setName: item.set_name, player: item.player, n: item.card_n, section: item.section })} target="_blank" rel="noreferrer" style={{ ...btnSmall, textDecoration: 'none', color: ACCENT_TEXT }}>Prices on GrailFindr ↗</a>}
-      </div>
-      {err && <p role="alert" style={{ color: '#f87171', fontSize: 13, margin: '10px 0 0' }}>{err}</p>}
-      <div style={{ display: 'flex', gap: 10, marginTop: 18, flexWrap: 'wrap' }}>
-        <button style={btnAccent} disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
-        <button style={btnGhost} onClick={onClose}>Cancel</button>
-        <span style={{ flex: 1 }} />
-        <button style={btnGhost} onClick={() => onDuplicate(item)} title="Add another copy of this card (e.g. a graded one)">Add another copy</button>
-        <button style={{ ...btnGhost, color: '#f87171' }} onClick={async () => { const { error } = await deleteItems([item.id]); if (error) setErr('Couldn’t delete — ' + error.message); else onDeleted(item) }}>Delete</button>
-      </div>
-    </Modal>
-  )
-}
 
 // ---------------- main view ----------------
-const TABS = [['overview', 'Overview'], ['cards', 'Cards'], ['sets', 'Sets'], ['wantlist', 'Wantlist'], ['import', 'Import / Export']]
+// Sidebar sections. Room, Stats, Upload and Scan Assist come from the collection-*.js screens.
+const TABS = [['room', 'Room'], ['cards', 'All Cards'], ['stats', 'Stats'], ['sets', 'Sets'], ['wantlist', 'Wantlist'], ['upload', 'Upload cards'], ['scan', 'Scan Assist'], ['import', 'Import / Export'], ['settings', 'Settings']]
+const SCREENS = { get room() { return Room }, get stats() { return Stats }, get upload() { return Upload }, get scan() { return ScanAssist }, get settings() { return Settings } }   // getters: screens are defined further down
+const OLD_TAB = { overview: 'stats' }
 
 export function CollectionView({ account, store, indexSets, onOpenAuth, onOpenSet, onWantsChanged }) {
   const { session, profile, setProfile } = account
-  const [tab, setTabState] = useState(() => { const t = urlParam('ctab'); return TABS.some(x => x[0] === t) ? t : 'overview' })
-  const setTab = (t) => { setTabState(t); setUrlParam('ctab', t === 'overview' ? null : t); setUrlParam('cset', null); setActiveSlug(null) }
+  const [tab, setTabState] = useState(() => { const t = OLD_TAB[urlParam('ctab')] || urlParam('ctab'); return TABS.some(x => x[0] === t) && SCREENS[t] !== null ? t : SCREENS.room ? 'room' : 'cards' })
+  const setTab = (t) => { setTabState(t); setUrlParam('ctab', t === 'room' ? null : t); setUrlParam('cset', null); setActiveSlug(null) }
   const [activeSlug, setActiveSlugState] = useState(() => urlParam('cset'))
   const setActiveSlug = (s) => { setActiveSlugState(s); setUrlParam('cset', s) }
   const [notice, setNotice] = useState(null)   // { text, tone }
-  const [editing, setEditing] = useState(null)
-  const [cardFilter, setCardFilter] = useState(null)   // preset from Overview clicks: { player?, status?, collection?, unmatched? }
+  const [query, setQueryState] = useState('')
+  const [preset, setPreset] = useState(null)   // All Cards filter from a click elsewhere: { tag | noValue | noPaid | isNew | player | status | collection | unmatched }
+  const searchRef = useRef(null), sideSearch = useRef(null)
   const say = (text, tone) => setNotice(text ? { text, tone } : null)
-
   const indexBySlug = useMemo(() => new Map((indexSets || []).map(s => [s.slug, s])), [indexSets])
   const items = store.items
   const uid = session?.user?.id
   const stats = useMemo(() => collectionStats(items || [], indexBySlug, brandOf), [items, indexBySlug])
+  const actions0 = useCollectionActions({ store, uid, say, indexBySlug, indexSets })
+  const uploader = useUploader({ store, uid, say, indexSets })
+  const actions = { ...actions0, uploader, uploadFiles: uploader.uploadFiles }
+  const setQuery = (q, p) => { setQueryState(q); if (p !== undefined) setPreset(p); if (tab !== 'cards') setTab('cards') }
+  const filterCards = (p) => { setQueryState(''); setPreset(p); setTab('cards') }
+  // Ctrl+K / ⌘K: search your collection
+  useEffect(() => {
+    const onKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'k' || e.key === 'K')) {
+        e.preventDefault()
+        ;(sideSearch.current && sideSearch.current.offsetParent ? sideSearch.current : searchRef.current)?.focus()
+        if (!sideSearch.current?.offsetParent && tab !== 'cards') setTab('cards')
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }) // eslint-disable-line react-hooks/exhaustive-deps
+  const tags = useMemo(() => { const m = new Map(); for (const it of items || []) for (const t of it.tags || []) m.set(t, (m.get(t) || 0) + 1); return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])) }, [items])
 
   // a TCDB hand-off can arrive before sign-in finishes: TcdbReceiver keeps it until then
   if (!session) return (
@@ -246,58 +76,80 @@ export function CollectionView({ account, store, indexSets, onOpenAuth, onOpenSe
       <TcdbReceiver onPayload={() => {}} />
       <div className="hq-panel" style={{ ...card, padding: 40, textAlign: 'center' }}>
         <h2 style={{ ...title(32), margin: 0, color: '#fff' }}>Track your collection</h2>
-        <p style={{ color: '#A1A1AA', maxWidth: 520, margin: '12px auto 20px', fontSize: 14, lineHeight: 1.6 }}>Every copy you own with quantity, price, condition and grading; named collections for your PCs; set completion and a wantlist. Already on TCDB? Bring your whole collection over in a minute.</p>
+        <p style={{ color: '#A1A1AA', maxWidth: 560, margin: '12px auto 20px', fontSize: 14, lineHeight: 1.6 }}>Lay out your cards in binders, boxes, vaults and display cases. Upload photos and let AI Autofill read them, track what you paid, what it’s worth and what you sold — all free. Already on TCDB? Bring your whole collection over in a minute.</p>
         <button style={btnAccent} onClick={onOpenAuth}>Sign in to start</button>
         {urlParam('from') === 'tcdb' && <p style={{ ...muted, marginTop: 14 }}>Your TCDB cards are waiting — sign in and they’ll be ready to import.</p>}
       </div>
     </>
   )
-
-  const replaceItem = (it) => store.setItems(cur => (cur || []).map(x => x.id === it.id ? it : x))
-  const dropItems = (ids) => { const s = new Set(ids); store.setItems(cur => (cur || []).filter(x => !s.has(x.id))) }
-  const duplicate = async (it) => {
-    const { id, created_at, collected_at, updated_at, ...rest } = it
-    const { data, error } = await insertItems(uid, [{ ...rest, qty: 1, grader: null, grade: null, cert_no: null, source: null, source_item_id: null, image_url: null }])
-    if (error) { say('Couldn’t add a copy — ' + error.message, 'error'); return }
-    store.setItems(cur => [...(cur || []), ...data]); setEditing(data[0])
-  }
+  const photos = (items || []).reduce((s, it) => s + (it.image_url ? 1 : 0) + (it.back_url ? 1 : 0), 0)
+  const screens = SCREENS
   return (
+    <CollCtx.Provider value={actions}>
     <section>
+      <style>{COLL_CSS}</style>
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
         <h1 style={{ ...display, fontSize: 40, margin: 0 }}>My Collection</h1>
-        <span style={muted}>{items ? plural(stats.cards, 'card') + ' · ' + plural(stats.sets.size, 'set') : 'Loading…'}{stats.value ? ' · ' + fmtMoney(stats.value) : ''}</span>
+        <span style={muted}>{items ? plural(stats.cards, 'card') + ' · ' + plural(photos, 'photo') : 'Loading…'}</span>
       </div>
-      <div role="tablist" aria-label="My Collection" style={{ display: 'flex', gap: 4, overflowX: 'auto', borderBottom: '1px solid #232A3E', marginBottom: 18 }}>
-        {TABS.map(([k, l]) => (
-          <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
-            style={{ ...buttonText, background: 'none', border: 'none', borderBottom: '2px solid ' + (tab === k ? ACCENT : 'transparent'), color: tab === k ? '#fff' : '#A1A1AA', padding: '10px 12px', fontSize: 14, cursor: 'pointer', whiteSpace: 'nowrap' }}>{l}</button>
-        ))}
+      <div className="hq-coll-layout">
+        <aside className="hq-coll-side" aria-label="My Collection">
+          <nav role="tablist" aria-label="My Collection sections" className="hq-coll-nav">
+            {TABS.filter(([k]) => screens[k] !== null).map(([k, l]) => (
+              <button key={k} role="tab" aria-selected={tab === k} onClick={() => { setTab(k); if (k === 'cards') setPreset(null) }} className="hq-coll-navbtn"
+                style={{ ...buttonText, background: tab === k ? '#1A1F31' : 'none', border: 'none', borderLeft: '2px solid ' + (tab === k ? ACCENT : 'transparent'), color: tab === k ? '#fff' : '#A1A1AA', padding: '9px 12px', fontSize: 14, cursor: 'pointer', textAlign: 'left', whiteSpace: 'nowrap', borderRadius: 6 }}>{l}</button>
+            ))}
+          </nav>
+          <div className="hq-coll-sideextra">
+            <label style={{ ...label, margin: '16px 0 5px' }} htmlFor="hq-coll-search">Search <span style={{ fontWeight: 400, color: '#8A93A8' }}>Ctrl+K</span></label>
+            <input id="hq-coll-search" ref={sideSearch} value={query} placeholder="auto /25" onChange={(e) => setQuery(e.target.value)} style={{ ...input, padding: '8px 10px', fontSize: 13 }} />
+            <p style={{ ...muted, fontSize: 11, margin: '6px 0 0', lineHeight: 1.5 }}>-word excludes · "exact phrase" · (a, b) either · #201 number · /25 print run</p>
+            <p style={{ ...eyebrow, color: '#8A93A8', margin: '18px 0 8px' }}>Tags</p>
+            {tags.length ? <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>{tags.slice(0, 40).map(([t, n]) => <button key={t} onClick={() => filterCards({ tag: t })} style={{ ...btnSmall, padding: '3px 8px', color: preset?.tag === t ? '#fff' : '#A1A1AA', background: preset?.tag === t ? ACCENT : 'transparent' }}>{t} <span style={{ opacity: 0.6 }}>{n}</span></button>)}</div>
+              : <p style={{ ...muted, fontSize: 12, margin: 0 }}>Tags appear as you describe your cards.</p>}
+          </div>
+        </aside>
+        <div style={{ minWidth: 0 }}>
+          <Notice tone={notice?.tone} onClose={() => setNotice(null)}>{notice?.text}</Notice>
+          <TcdbReceiver onPayload={() => { if (tab !== 'import') setTab('import') }} />
+          {activeSlug ? (
+            <Checklist slug={activeSlug} store={store} uid={uid} say={say} onBack={() => setActiveSlug(null)} onEdit={(it) => actions.openDetail(it.id)} onOpenSet={onOpenSet} />
+          ) : items === null ? (
+            <p role="status" style={muted}>Loading your collection…</p>
+          ) : tab === 'cards' ? (
+            <AllCards query={query} setQuery={setQuery} preset={preset} clearPreset={() => setPreset(null)} searchRef={searchRef} />
+          ) : tab === 'sets' ? (
+            <SetsTab items={items} indexBySlug={indexBySlug} onOpenChecklist={setActiveSlug} onOpenSet={onOpenSet} />
+          ) : tab === 'wantlist' ? (
+            <WantlistTab store={store} uid={uid} say={say} indexBySlug={indexBySlug} onOpenChecklist={setActiveSlug} onOpenSet={onOpenSet} onWantsChanged={onWantsChanged} />
+          ) : tab === 'import' ? (
+            <ImportTab store={store} uid={uid} indexSets={indexSets} say={say} onWantsChanged={onWantsChanged} goTab={setTab} />
+          ) : (() => { const S = screens[tab]; return <S stats={stats} items={items} indexBySlug={indexBySlug} indexSets={indexSets} filterCards={filterCards} goTab={setTab} openChecklist={setActiveSlug} profile={profile} setProfile={setProfile} extra={{ ShowOwnedToggle, setCompletion, Progress, Bars, Tile }} /> })()}
+        </div>
       </div>
-      <Notice tone={notice?.tone} onClose={() => setNotice(null)}>{notice?.text}</Notice>
-      <ShowOwnedToggle profile={profile} setProfile={setProfile} uid={uid} say={say} />
-      <TcdbReceiver onPayload={() => { if (tab !== 'import') setTab('import') }} />
-
-      {activeSlug ? (
-        <Checklist slug={activeSlug} store={store} uid={uid} say={say} onBack={() => setActiveSlug(null)} onEdit={setEditing} onOpenSet={onOpenSet} />
-      ) : items === null ? (
-        <p role="status" style={muted}>Loading your collection…</p>
-      ) : tab === 'overview' ? (
-        <Overview stats={stats} items={items} store={store} indexBySlug={indexBySlug} account={account} setProfile={setProfile} profile={profile} uid={uid} say={say}
-          goTab={setTab} onFilter={(f) => { setCardFilter(f); setTab('cards') }} onOpenChecklist={setActiveSlug} />
-      ) : tab === 'cards' ? (
-        <CardsTab items={items} store={store} preset={cardFilter} indexBySlug={indexBySlug} onEdit={setEditing} say={say} dropItems={dropItems} />
-      ) : tab === 'sets' ? (
-        <SetsTab items={items} indexBySlug={indexBySlug} onOpenChecklist={setActiveSlug} onOpenSet={onOpenSet} />
-      ) : tab === 'wantlist' ? (
-        <WantlistTab store={store} uid={uid} say={say} indexBySlug={indexBySlug} onOpenChecklist={setActiveSlug} onOpenSet={onOpenSet} onWantsChanged={onWantsChanged} />
-      ) : (
-        <ImportTab store={store} uid={uid} indexSets={indexSets} say={say} onWantsChanged={onWantsChanged} goTab={setTab} />
-      )}
-      {editing && <ItemEditor key={editing.id} item={editing} collections={store.collections} uid={uid} onClose={() => setEditing(null)}
-        onSaved={(it) => { replaceItem(it); setEditing(null) }} onDeleted={(it) => { dropItems([it.id]); setEditing(null) }} onDuplicate={duplicate} />}
+      <UploadPill up={uploader} goTab={setTab} /><DetailPanel /><EditForm /><SoldDialog /><PickContainer /><PhotoEditHost /><Examine /><Menu /><DropDock />
     </section>
+    </CollCtx.Provider>
   )
 }
+const COLL_CSS = `
+.hq-coll-layout{display:grid;grid-template-columns:200px minmax(0,1fr);gap:24px;align-items:start}
+.hq-coll-side{position:sticky;top:76px}
+.hq-coll-nav{display:flex;flex-direction:column;gap:2px}
+.hq-ctile-more{opacity:0;transition:opacity .15s}
+.hq-plaque{opacity:0;transition:opacity .15s}
+.hq-vaultcard:hover .hq-plaque,.hq-vaultcard:focus .hq-plaque,.hq-showcard:hover .hq-plaque,.hq-showcard:focus .hq-plaque{opacity:1}
+.hq-ctile:hover .hq-ctile-more,.hq-ctile:focus-within .hq-ctile-more{opacity:1}
+@media (hover:none){.hq-ctile-more{opacity:1}}
+@media (max-width:860px){
+  .hq-coll-layout{grid-template-columns:minmax(0,1fr);gap:12px}
+  .hq-coll-side{position:static}
+  .hq-coll-nav{flex-direction:row;overflow-x:auto;border-bottom:1px solid #232A3E;padding-bottom:4px}
+  .hq-coll-navbtn{border-left:none!important}
+  .hq-coll-sideextra{display:none}
+  .hq-editor-grid{grid-template-columns:minmax(0,1fr)!important}
+}
+`
 
 // Opt-in: list me as an owner ("Owned by @username") on the public set pages for every card I've checked off.
 function ShowOwnedToggle({ profile, setProfile, uid, say }) {
@@ -327,106 +179,6 @@ function ShowOwnedToggle({ profile, setProfile, uid, say }) {
   )
 }
 
-// ---------------- Overview ----------------
-function Overview({ stats, items, store, indexBySlug, profile, setProfile, uid, say, goTab, onFilter, onOpenChecklist }) {
-  const empty = items.length === 0
-  const completion = useMemo(() => setCompletion(items, indexBySlug).filter(s => s.total).sort((a, b) => b.pct - a.pct || b.have - a.have).slice(0, 6), [items, indexBySlug])
-  if (empty) return (
-    <div style={{ display: 'grid', gap: 14, gridTemplateColumns: 'repeat(auto-fit, minmax(min(260px, 100%), 1fr))' }}>
-      {[
-        ['Already on TCDB?', 'Bring your whole collection over — every card, quantity, price, wantlist and trade list. Takes about a minute.', 'Import from TCDB', () => goTab('import')],
-        ['Have a spreadsheet?', 'Upload a CSV from Excel, Google Sheets, COMC, CollX, Ludex or anywhere else. We match each row to our checklists.', 'Import a CSV', () => goTab('import')],
-        ['Starting fresh?', 'Open any set, hit “Track in My Collection” and check cards off. Add grading, prices and photos as you go.', 'Browse sets', () => goTab('sets')],
-      ].map(([h, p, b, go]) => (
-        <div key={h} style={{ ...card, padding: 22 }}>
-          <h3 style={{ ...title(18), margin: 0, color: '#fff' }}>{h}</h3>
-          <p style={{ color: '#A1A1AA', fontSize: 14, lineHeight: 1.6, margin: '8px 0 16px' }}>{p}</p>
-          <button style={btnAccent} onClick={go}>{b}</button>
-        </div>
-      ))}
-    </div>
-  )
-  const statusRows = [...stats.statuses.entries()].sort((a, b) => b[1] - a[1])
-  return (
-    <div style={{ display: 'grid', gap: 14 }}>
-      {stats.unmatched > 0 && <Notice>{plural(stats.unmatched, 'imported card')} {stats.unmatched === 1 ? 'isn’t' : 'aren’t'} matched to a checklist yet (Card HQ doesn’t have those sets or parallels yet). They’re saved and will match as sets are added. <button style={{ ...btnSmall, marginLeft: 6 }} onClick={() => onFilter({ unmatched: true })}>See them</button></Notice>}
-      <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
-        <Tile label="Cards" value={stats.cards.toLocaleString()} sub={plural(stats.entries, 'entry')} />
-        <Tile label="Sets" value={stats.sets.size.toLocaleString()} sub={plural(stats.players.size, 'player')} />
-        <Tile label="Value" value={stats.valued ? fmtMoney(stats.value) : '—'} sub={stats.valued ? plural(stats.valued, 'card') + ' valued' : 'add values to cards'} />
-        <Tile label="Paid" value={stats.paid ? fmtMoney(stats.paid) : '—'} sub={stats.valued && stats.paid ? (stats.value >= stats.paid ? '+' : '−') + fmtMoney(Math.abs(stats.value - stats.paid)) + ' vs paid' : ''} />
-        <Tile label="Graded" value={stats.graded.toLocaleString()} sub={stats.graders.size ? stats.top(stats.graders, 3).map(([g, n]) => g + ' ' + n).join(' · ') : ''} />
-        <Tile label="For trade / sale" value={((stats.statuses.get('trade') || 0) + (stats.statuses.get('sale') || 0)).toLocaleString()} sub="your own labels" />
-      </div>
-      <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(min(300px, 100%), 1fr))' }}>
-        <Bars heading="Top players" rows={stats.top(stats.players, 8)} onPick={(p) => onFilter({ player: p })} />
-        <Bars heading="Top sets" rows={stats.top(stats.sets, 8)} fmt={(s) => indexBySlug.get(s)?.name || items.find(i => i.set_slug === s)?.set_name || s} onPick={onOpenChecklist} />
-        <Bars heading="By sport" rows={stats.top(stats.sports, 8)} />
-        <Bars heading="By brand" rows={stats.top(stats.brands, 8)} />
-        <Bars heading="By season" rows={[...stats.years.entries()].sort((a, b) => b[0] - a[0]).slice(0, 10)} />
-        <Bars heading="Status" rows={statusRows} fmt={(s) => STATUS_LABEL[s] || s} onPick={(s) => onFilter({ status: s })} />
-      </div>
-      {completion.length > 0 && (
-        <div style={{ ...card, padding: '16px 18px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 10 }}>
-            <p style={{ ...eyebrow, color: '#8A93A8', margin: 0 }}>Closest to complete</p>
-            <button style={btnSmall} onClick={() => goTab('sets')}>All sets</button>
-          </div>
-          <div style={{ display: 'grid', gap: 10, gridTemplateColumns: 'repeat(auto-fill, minmax(min(280px, 100%), 1fr))' }}>
-            {completion.map(s => (
-              <button key={s.slug} onClick={() => onOpenChecklist(s.slug)} style={{ background: 'none', border: '1px solid #232A3E', borderRadius: 10, padding: '10px 12px', textAlign: 'left', cursor: 'pointer', fontFamily: 'inherit' }}>
-                <span style={{ display: 'block', color: '#EDEDEF', fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name}</span>
-                <span style={{ display: 'block', ...muted, fontSize: 12, margin: '2px 0 6px' }}>{s.baseTotal ? `base ${s.baseHave}/${s.baseTotal} · ` : ''}{s.have}/{s.total} · {Math.floor(s.pct)}%</span>
-                <Progress have={s.baseTotal ? s.baseHave : s.have} total={s.baseTotal || s.total} />
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-      <Collections store={store} uid={uid} say={say} items={items} onFilter={onFilter} profile={profile} setProfile={setProfile} />
-    </div>
-  )
-}
-
-function Collections({ store, uid, say, items, onFilter, profile, setProfile }) {
-  const [name, setName] = useState('')
-  const [renaming, setRenaming] = useState(null)
-  const counts = useMemo(() => { const m = new Map(); for (const it of items) m.set(it.collection_id || 0, (m.get(it.collection_id || 0) || 0) + (it.qty || 1)); return m }, [items])
-  return (
-    <div style={{ ...card, padding: '16px 18px' }}>
-      <p style={{ ...eyebrow, color: '#8A93A8', margin: '0 0 10px' }}>Collections</p>
-      <div style={{ display: 'grid', gap: 8 }}>
-        {store.collections.map(c => (
-          <div key={c.id} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            {renaming === c.id ? (
-              <form style={{ display: 'flex', gap: 6, flex: 1 }} onSubmit={async (e) => { e.preventDefault(); const v = e.target.elements.n.value; const { error } = await renameCollection(c.id, v); if (error) say('Couldn’t rename — ' + error.message, 'error'); setRenaming(null); store.reloadCollections() }}>
-                <input name="n" aria-label="Collection name" defaultValue={c.name} maxLength={60} style={{ ...input, padding: '6px 10px' }} autoFocus />
-                <button style={btnSmall}>Save</button>
-              </form>
-            ) : (
-              <button onClick={() => onFilter({ collection: String(c.id) })} style={{ flex: '1 1 220px', minWidth: 0, background: 'none', border: 'none', color: '#EDEDEF', fontSize: 14, fontWeight: 600, textAlign: 'left', cursor: 'pointer', fontFamily: 'inherit', padding: 0 }}>
-                {c.name} <span style={{ ...muted, fontWeight: 400 }}>· {plural(counts.get(c.id) || 0, 'card')}</span>
-              </button>
-            )}
-            <button style={btnSmall} onClick={() => setRenaming(c.id)}>Rename</button>
-            <button style={{ ...btnSmall, color: '#f87171' }} onClick={async () => { if (!window.confirm(`Delete “${c.name}”? Its cards stay in your collection, unfiled.`)) return; const { error } = await deleteCollection(c.id); if (error) say(error.message, 'error'); await store.reloadCollections(); store.reloadItems() }}>Delete</button>
-          </div>
-        ))}
-        {counts.get(0) > 0 && <button onClick={() => onFilter({ collection: 'none' })} style={{ background: 'none', border: 'none', color: '#A1A1AA', fontSize: 14, textAlign: 'left', cursor: 'pointer', fontFamily: 'inherit', padding: 0 }}>Unfiled <span style={muted}>· {plural(counts.get(0), 'card')}</span></button>}
-      </div>
-      <form style={{ display: 'flex', gap: 8, marginTop: 12 }} onSubmit={async (e) => {
-        e.preventDefault(); if (!name.trim()) return
-        const { error } = await createCollection(uid, name)
-        if (error) say(/duplicate|unique/i.test(error.message) ? 'You already have a collection with that name.' : 'Couldn’t create — ' + error.message, 'error')
-        else { setName(''); store.reloadCollections() }
-      }}>
-        <input aria-label="New collection name" placeholder="New collection, e.g. Patrick Kane PC" maxLength={60} value={name} onChange={(e) => setName(e.target.value)} style={{ ...input, padding: '8px 12px' }} />
-        <button style={btnGhost}>Add</button>
-      </form>
-    </div>
-  )
-}
-
 // set slug -> { have (unique cards owned), total, base… }
 function setCompletion(items, indexBySlug) {
   const by = new Map()
@@ -439,107 +191,6 @@ function setCompletion(items, indexBySlug) {
     if (s.baseTitle && sectionKey(it.section) === sectionKey(s.baseTitle)) s.baseKeys.add(k)
   }
   return [...by.values()].map(s => ({ ...s, have: s.keys.size, baseHave: s.baseKeys.size, pct: s.total ? Math.min(100, 100 * (s.baseTotal ? s.baseKeys.size / s.baseTotal : s.keys.size / s.total)) : 0 }))
-}
-
-// ---------------- Cards ----------------
-const SORTS = [['recent', 'Recently added'], ['set', 'Set'], ['player', 'Player'], ['value', 'Value (high)'], ['paid', 'Price paid (high)'], ['year', 'Season (new)']]
-function CardsTab({ items, store, preset, indexBySlug, onEdit, say, dropItems }) {
-  const [q, setQ] = useState(preset?.player || '')
-  const [status, setStatus] = useState(preset?.status || 'all')
-  const [coll, setColl] = useState(preset?.collection || 'all')
-  const [only, setOnly] = useState(preset?.unmatched ? 'unmatched' : 'all')
-  const [sort, setSort] = useState('recent')
-  const [page, setPage] = useState(0)
-  const [sel, setSel] = useState(() => new Set())
-  const [busy, setBusy] = useState(false)
-  useEffect(() => { setPage(0) }, [q, status, coll, only, sort])
-  const filtered = useMemo(() => {
-    const needle = q.trim().toLowerCase()
-    let out = items.filter(it => {
-      if (status !== 'all' && it.status !== status) return false
-      if (coll === 'none' ? it.collection_id : coll !== 'all' && String(it.collection_id) !== coll) return false
-      if (only === 'unmatched' && it.set_slug !== UNMATCHED) return false
-      if (only === 'graded' && !it.grader) return false
-      if (only === 'autos' && !it.autographed) return false
-      if (only === 'photos' && !it.image_url) return false
-      if (needle && !(String(it.player || '') + ' ' + (it.set_name || '') + ' ' + (it.section || '') + ' ' + it.card_n + ' ' + (it.tags || []).join(' ') + ' ' + (it.notes || '')).toLowerCase().includes(needle)) return false
-      return true
-    })
-    const yr = (it) => indexBySlug.get(it.set_slug)?.year || 0
-    const cmp = { recent: (a, b) => b.id - a.id, set: (a, b) => String(a.set_name).localeCompare(String(b.set_name)) || String(a.card_n).localeCompare(String(b.card_n), 'en', { numeric: true }), player: (a, b) => String(a.player).localeCompare(String(b.player)), value: (a, b) => (b.value ?? -1) - (a.value ?? -1), paid: (a, b) => (b.price_paid ?? -1) - (a.price_paid ?? -1), year: (a, b) => yr(b) - yr(a) }[sort]
-    return out.sort(cmp)
-  }, [items, q, status, coll, only, sort, indexBySlug])
-  const PER = 100
-  const shown = filtered.slice(page * PER, page * PER + PER)
-  const allOnPage = shown.length > 0 && shown.every(it => sel.has(it.id))
-  const collName = new Map(store.collections.map(c => [c.id, c.name]))
-  const bulk = async (fields, verb) => {
-    setBusy(true); const ids = [...sel]
-    const { error } = await updateItems(ids, fields); setBusy(false)
-    if (error) say('Couldn’t update — ' + error.message, 'error'); else { say(plural(ids.length, 'card') + ' ' + verb + '.'); setSel(new Set()); store.reloadItems() }
-  }
-  return (
-    <div>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 12 }}>
-        <input aria-label="Search your cards" placeholder="Search player, set, tag, note…" value={q} onChange={(e) => setQ(e.target.value)} style={{ ...input, width: 'min(320px, 100%)', padding: '8px 12px' }} />
-        <Select label="Status" ariaLabel="Status" value={status} onChange={setStatus} width={220} options={[['all', 'Any status'], ...STATUSES]} />
-        <Select label="Collection" ariaLabel="Collection" value={coll} onChange={setColl} width={240} options={[['all', 'All collections'], ['none', 'Unfiled'], ...store.collections.map(c => [String(c.id), c.name])]} />
-        <Select label="Show" ariaLabel="Show" value={only} onChange={setOnly} width={220} options={[['all', 'Everything'], ['graded', 'Graded'], ['autos', 'Autographed'], ['photos', 'With photos'], ['unmatched', 'Not matched yet']]} />
-        <Select label="Sort" ariaLabel="Sort" value={sort} onChange={setSort} width={220} options={SORTS} />
-      </div>
-      {sel.size > 0 && (
-        <div style={{ ...card, padding: '10px 14px', marginBottom: 12, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', position: 'sticky', top: 70, zIndex: 5 }}>
-          <span style={{ color: '#fff', fontWeight: 700, fontSize: 14 }}>{sel.size} selected</span>
-          <Select ariaLabel="Set status" value="" onChange={(v) => v && bulk({ status: v }, 'updated')} width={220} options={[['', 'Set status…'], ...STATUSES]} />
-          <Select ariaLabel="Move to collection" value="" onChange={(v) => v && bulk({ collection_id: v === 'none' ? null : +v }, 'moved')} width={240} options={[['', 'Move to…'], ['none', 'Unfiled'], ...store.collections.map(c => [String(c.id), c.name])]} />
-          <button style={{ ...btnSmall, color: '#f87171' }} disabled={busy} onClick={async () => {
-            if (!window.confirm(`Delete ${plural(sel.size, 'card')} from your collection? This can’t be undone.`)) return
-            setBusy(true); const ids = [...sel]; const { error } = await deleteItems(ids); setBusy(false)
-            if (error) say('Couldn’t delete — ' + error.message, 'error'); else { dropItems(ids); setSel(new Set()); say(plural(ids.length, 'card') + ' deleted.') }
-          }}>Delete</button>
-          <button style={btnSmall} onClick={() => setSel(new Set())}>Clear</button>
-        </div>
-      )}
-      <p style={{ ...muted, margin: '0 0 8px' }}>{plural(filtered.length, 'entry')} · {plural(filtered.reduce((s, it) => s + (it.qty || 1), 0), 'card')}</p>
-      {filtered.length === 0 ? <div style={{ ...card, padding: 24, color: '#A1A1AA', fontSize: 14 }}>Nothing matches. Clear the filters, or add cards from any set page.</div> : (
-        <div style={{ ...card, overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14, color: '#D4D4D8', minWidth: 720 }}>
-            <thead><tr style={{ borderBottom: '1px solid #232A3E' }}>
-              <th style={{ ...th, width: 34 }}><input type="checkbox" aria-label="Select all on this page" checked={allOnPage} onChange={(e) => setSel(s => { const n = new Set(s); for (const it of shown) e.target.checked ? n.add(it.id) : n.delete(it.id); return n })} style={{ accentColor: ACCENT }} /></th>
-              <th style={th}>Card</th><th style={th}>Qty</th><th style={th}>Status</th><th style={th}>Collection</th><th style={th}>Grade</th><th style={{ ...th, textAlign: 'right' }}>Paid</th><th style={{ ...th, textAlign: 'right' }}>Value</th><th style={th}><span className="sr-only">Edit</span></th>
-            </tr></thead>
-            <tbody>
-              {shown.map(it => (
-                <tr key={it.id} style={{ borderTop: '1px solid #1a1f31' }}>
-                  <td style={td}><input type="checkbox" aria-label={'Select ' + it.player} checked={sel.has(it.id)} onChange={(e) => setSel(s => { const n = new Set(s); e.target.checked ? n.add(it.id) : n.delete(it.id); return n })} style={{ accentColor: ACCENT }} /></td>
-                  <td style={{ ...td, minWidth: 260 }}>
-                    <button onClick={() => onEdit(it)} style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', cursor: 'pointer', fontFamily: 'inherit', color: '#EDEDEF' }}>
-                      <span style={{ fontWeight: 600 }}>{String(it.card_n).startsWith('—') ? '' : <span style={{ color: ACCENT_TEXT }}>#{it.card_n} </span>}{it.player}</span>
-                      <span style={{ display: 'block', ...muted, fontSize: 12 }}>{it.set_name || it.set_slug}{it.section && !/^base( set)?$/i.test(it.section) ? ' · ' + it.section : ''}{it.set_slug === UNMATCHED ? ' · not matched yet' : ''}{it.image_url ? ' · 📷' : ''}{it.autographed ? ' · signed' : ''}{it.serial_no ? ' · ' + it.serial_no : ''}</span>
-                    </button>
-                  </td>
-                  <td style={{ ...td, fontVariantNumeric: 'tabular-nums' }}>{it.qty}</td>
-                  <td style={td}><StatusChip status={it.status} /></td>
-                  <td style={{ ...td, color: '#A1A1AA', fontSize: 13 }}>{collName.get(it.collection_id) || '—'}</td>
-                  <td style={{ ...td, fontSize: 13 }}>{it.grader ? it.grader + ' ' + (it.grade || '') : it.condition || <span style={{ color: '#5C6478' }}>raw</span>}</td>
-                  <td style={{ ...td, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{it.price_paid != null ? fmtMoney(it.price_paid) : '—'}</td>
-                  <td style={{ ...td, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{it.value != null ? fmtMoney(it.value) : '—'}</td>
-                  <td style={{ ...td, textAlign: 'right' }}><button style={btnSmall} onClick={() => onEdit(it)}>Edit</button></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {filtered.length > PER && (
-        <div style={{ display: 'flex', gap: 8, justifyContent: 'center', alignItems: 'center', marginTop: 12 }}>
-          <button style={btnSmall} disabled={page === 0} onClick={() => setPage(p => p - 1)}>← Prev</button>
-          <span style={muted}>Page {page + 1} of {Math.ceil(filtered.length / PER)}</span>
-          <button style={btnSmall} disabled={(page + 1) * PER >= filtered.length} onClick={() => setPage(p => p + 1)}>Next →</button>
-        </div>
-      )}
-    </div>
-  )
 }
 
 // ---------------- Sets ----------------
@@ -814,7 +465,10 @@ function csvRows(rows, map, fileName) {
       label: [setName, g(r, 'section'), g(r, 'card_n') && '#' + g(r, 'card_n').replace(/^#/, ''), g(r, 'player')].filter(Boolean).join(' '),
       qty: Math.max(1, Math.min(9999, parseInt(g(r, 'qty'), 10) || 1)), status: /trade/.test(st) ? 'trade' : /sale|sell/.test(st) ? 'sale' : 'have',
       collection: g(r, 'collection').trim().slice(0, 60) || null, price_paid: money(g(r, 'price_paid')), value: money(g(r, 'value')),
-      condition: g(r, 'condition').slice(0, 20) || null, grader: g(r, 'grader').slice(0, 20) || null, grade: g(r, 'grade').slice(0, 10) || null, cert_no: g(r, 'cert_no').slice(0, 40) || null,
+      // Card Ladder and others write the slab in Condition: "PSA 10", "BGS 9.5"
+      ...(() => { const c = g(r, 'condition').trim(), m = /^(PSA|BGS|SGC|CGC|TAG|CSG|HGA|Beckett)\s+([\d.]+|Auth(?:entic)?)$/i.exec(c)
+        return m && !g(r, 'grader') ? { condition: null, grader: m[1].toUpperCase() === 'BECKETT' ? 'BGS' : m[1].toUpperCase(), grade: m[2].slice(0, 10) } : { condition: /^raw$/i.test(c) ? null : c.slice(0, 20) || null, grader: g(r, 'grader').slice(0, 20) || null, grade: g(r, 'grade').slice(0, 10) || null } })(),
+      cert_no: g(r, 'cert_no').slice(0, 40) || null,
       serial_no: g(r, 'serial_no').slice(0, 20) || null, autographed: yesNo(g(r, 'autographed')), acquired_on: isoDate(g(r, 'acquired_on')),
       tags: g(r, 'tags').split(/[;,]/).map(t => t.trim()).filter(Boolean).slice(0, 20), notes: g(r, 'notes').slice(0, 2000) || null,
     }
@@ -998,7 +652,7 @@ function ImportTab({ store, uid, indexSets, say, onWantsChanged, goTab }) {
 
       <div style={{ ...card, padding: '18px 20px' }}>
         <h3 style={{ ...title(18), margin: 0, color: '#fff' }}>Import a spreadsheet (CSV)</h3>
-        <p style={{ color: '#A1A1AA', fontSize: 14, lineHeight: 1.6, margin: '8px 0 12px' }}>From Excel, Google Sheets (File → Download → CSV), COMC, CollX, Ludex, Beckett or your own list. You pick which column is which; we match each row to our checklists.</p>
+        <p style={{ color: '#A1A1AA', fontSize: 14, lineHeight: 1.6, margin: '8px 0 12px' }}>From Excel, Google Sheets (File → Download → CSV), Card Ladder, Panoply, COMC, CollX, Ludex, Beckett or your own list. You pick which column is which; we match each row to our checklists.</p>
         <input ref={fileRef} type="file" accept=".csv,.tsv,.txt,text/csv" style={{ display: 'none' }} onChange={async (e) => {
           const f = e.target.files?.[0]; e.target.value = ''; if (!f) return
           if (f.size > 20 * 1024 * 1024) { say('That file is over 20 MB — split it into smaller files.', 'error'); return }

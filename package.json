@@ -9,6 +9,7 @@
     "start": "next start"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
     "@supabase/supabase-js": "^2.110.3",
     "@vercel/analytics": "^2.0.1",
     "@zip.js/zip.js": "^2.24.0",

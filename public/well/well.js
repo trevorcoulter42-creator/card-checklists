@@ -150,6 +150,24 @@ function drawPage(set) {
   }
   return c
 }
+// A card scan framed for a curved screen: blurred, darkened copy behind, the card sharp in front.
+const CARD_W = 1280, CARD_H = 640
+function drawCard(img, cw = CARD_W, ch = CARD_H) {
+  const c = document.createElement('canvas'); c.width = cw; c.height = ch
+  const g = c.getContext('2d')
+  g.fillStyle = '#050404'; g.fillRect(0, 0, cw, ch)
+  const cover = Math.max(cw / img.width, ch / img.height) * 1.15
+  g.filter = 'blur(28px) brightness(0.32) saturate(1.2)'
+  g.drawImage(img, (cw - img.width * cover) / 2, (ch - img.height * cover) / 2, img.width * cover, img.height * cover)
+  g.filter = 'none'
+  const fit = Math.min((cw * 0.9) / img.width, (ch * 0.94) / img.height)
+  const w = img.width * fit, h = img.height * fit
+  g.shadowColor = 'rgba(0,0,0,0.7)'; g.shadowBlur = 40; g.shadowOffsetY = 10
+  g.drawImage(img, (cw - w) / 2, (ch - h) / 2, w, h)
+  return c
+}
+const loadImg = (src) => new Promise((res) => { const i = new Image(); i.decoding = 'async'; i.onload = () => res(i); i.onerror = () => res(null); i.src = src })
+
 function roundRect(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath() }
 
 // ---------------------------------------------------------------- audio (Web Audio, all synthesized)
@@ -219,7 +237,7 @@ export async function start(root, { onExit } = {}) {
       ${CHAPTERS.map((c, i) => `<div class="hw-ch" data-ch="${i}"><h2>${letters(c.h)}</h2>${c.p ? `<p>${c.p}</p>` : ''}${c.cta ? `<div class="cta hw-row"><button class="hw-btn solid" data-skip>Enter CardHQ</button><button class="hw-btn" data-replay>Back to the top</button></div>` : ''}</div>`).join('')}
       <div class="hw-zname">Now showing<b></b></div>
       <div class="hw-hint">Scroll to descend<i></i></div>
-      <div class="hw-panel"><div><b></b><span></span></div><div class="hw-row"><a class="hw-btn solid" data-open href="#">Open checklist →</a><button class="hw-btn" data-close>Back to the well</button></div></div>
+      <div class="hw-panel"><div><b></b><span></span></div><div class="hw-row"><a class="hw-btn solid" data-open href="#">View on Instagram →</a><button class="hw-btn" data-close>Back to the well</button></div></div>
       <div class="hw-gate">
         ${LOCKUP(52)}
         <h1>Every Card.<br>Every Checklist.</h1>
@@ -258,18 +276,23 @@ export async function start(root, { onExit } = {}) {
   }))
 
   // data + textures
-  const sets = await fetch('/well/sets.json').then(r => r.json())
+  const deck = await fetch('/well/cards.json').then(r => r.json())
+  const lowMem = innerWidth < 700 || (navigator.deviceMemory && navigator.deviceMemory <= 4)
+  const pick = deck.cards.slice(0, lowMem ? 16 : 28)
   await Promise.race([
     Promise.all([document.fonts.load('800 50px "Barlow Condensed"'), document.fonts.load('500 17px Inter'), document.fonts.load('800 24px Inter')]),
     new Promise(r => setTimeout(r, 2500)),
   ]).catch(() => {})
   if (disposed) return
-  const pages = sets.map(s => {
-    const t = new THREE.CanvasTexture(drawPage(s))
-    t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.ClampToEdgeWrapping; t.wrapT = THREE.RepeatWrapping
-    t.anisotropy = 4
+  const imgs = (await Promise.all(pick.map(c => loadImg('/well/cards/' + c.f)))).map((im, i) => im && { im, card: pick[i], n: deck.cards.indexOf(pick[i]) + 1 }).filter(Boolean)
+  if (disposed) return
+  const cw = lowMem ? 1024 : CARD_W, ch = cw / 2
+  const pages = imgs.map(x => {
+    const t = new THREE.CanvasTexture(drawCard(x.im, cw, ch))
+    t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping
     return t
   })
+  const sets = imgs.map(x => ({ name: deck.by + ' · No. ' + x.n, post: x.card.post }))
 
   // renderer
   const mobile = innerWidth < 700
@@ -300,13 +323,13 @@ export async function start(root, { onExit } = {}) {
       const uv = geo.attributes.uv; for (let j = 0; j < uv.count; j++) uv.setX(j, 1 - uv.getX(j))  // read correctly from inside
       const setIdx = (k + i * 4) % sets.length
       const tex = pages[setIdx].clone()
-      const rep = (PAGE_W * SCREEN_H / arcW) / PAGE_H
-      tex.repeat.set(1, rep); tex.offset.set(0, 1 - rep - hash('o' + i + k) * 0.6)
+      const rep = Math.min(1, (arcW / SCREEN_H) / 2)   // fraction of the 2:1 canvas width this screen shows
+      tex.repeat.set(rep, 1); tex.offset.set((1 - rep) / 2, 0)
       tex.needsUpdate = true
       const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide, color: 0xd8d8d8 })
       const m = new THREE.Mesh(geo, mat)
       m.rotation.y = (k / PER_RING) * Math.PI * 2
-      m.userData = { setIdx, tex, rep, speed: 0.018 + hash('s' + i + k) * 0.02, aspect: arcW / SCREEN_H, ring: group }
+      m.userData = { setIdx, tex, rep, phase: hash('p' + i + k) * 6.28, speed: 0.25 + hash('s' + i + k) * 0.3, aspect: arcW / SCREEN_H, ring: group }
       group.add(m); screens.push(m)
     }
     for (const yy of [SCREEN_H / 2 + 0.35, -SCREEN_H / 2 - 0.35]) {
@@ -369,8 +392,9 @@ export async function start(root, { onExit } = {}) {
         float k = floor(vUv.x*uSlits), f = fract(vUv.x*uSlits);
         float o = clamp(uProg*uSlits - k, 0.0, 1.0);
         float m = step(abs(f-0.5), o*0.5);
-        vec3 a = texture2D(mapA, vec2(vUv.x, 1.0-uRep+vUv.y*uRep-uOffA)).rgb;
-        vec3 b = texture2D(mapB, vec2(vUv.x, 1.0-uRep+vUv.y*uRep-uOffB)).rgb;
+        vec2 q = vec2(vUv.x, (1.0-uRep)*0.5 + vUv.y*uRep);
+        vec3 a = texture2D(mapA, q).rgb;
+        vec3 b = texture2D(mapB, q).rgb;
         vec3 c = mix(a, b, m);
         float trans = sin(3.14159*uProg);
         float edge = smoothstep(0.0, 0.06, min(f, 1.0-f));
@@ -383,7 +407,7 @@ export async function start(root, { onExit } = {}) {
   const zGeo = new THREE.CylinderGeometry(zR, zR, zH, 64, 1, true, -zLen / 2, zLen)
   { const uv = zGeo.attributes.uv; for (let j = 0; j < uv.count; j++) uv.setX(j, 1 - uv.getX(j)) }
   const zScreen = new THREE.Mesh(zGeo, zMat); zScreen.rotation.y = Math.PI; zScreen.position.y = BOTTOM + 2.9; scene.add(zScreen)
-  zMat.uniforms.uRep.value = (PAGE_W * zH / (zR * zLen)) / PAGE_H
+  zMat.uniforms.uRep.value = Math.min(1, 2 / ((zR * zLen) / zH))   // 2:1 canvas on a wider screen: crop top/bottom
   const z = { a: 0, b: 1, t: 0, offA: 0, offB: 0, lastSlit: -1 }
 
   // post: bloom → output → grain / vignette / speed streaks
@@ -436,8 +460,8 @@ export async function start(root, { onExit } = {}) {
     scroller.style.overflowY = 'hidden'
     const s = sets[m.userData.setIdx]
     panel.querySelector('b').textContent = s.name
-    panel.querySelector('span').textContent = `${s.sport} · ${s.total.toLocaleString()} cards · ${s.sections} sections`
-    panel.querySelector('[data-open]').href = '/?set=' + encodeURIComponent(s.slug)
+    panel.querySelector('span').textContent = 'From the collection'
+    const open = panel.querySelector('[data-open]'); open.href = s.post; open.target = '_blank'; open.rel = 'noreferrer'
     if (audio && !muted) { audio.clack(0.4, 0.7); audio.whoosh(true) }
   }
   function closeScreen() {
@@ -512,10 +536,12 @@ export async function start(root, { onExit } = {}) {
 
     const slow = focus ? 0.08 : 1
     for (const g of rings) g.rotation.y += g.userData.dir * g.userData.speed * (1 + vel * 9) * dt * slow
-    for (const m of screens) {
+    for (const m of screens) {   // slow push-in and drift on each scan; scrolling speeds it up
       const u = m.userData
-      u.tex.offset.y -= u.speed * (1 + vel * 14) * dt * slow * 0.5
-      if (u.tex.offset.y < -1) u.tex.offset.y += 1
+      u.phase += u.speed * (1 + vel * 10) * dt * slow
+      const z = 0.9 + 0.06 * Math.sin(u.phase * 0.5)
+      u.tex.repeat.set(u.rep * z, z)
+      u.tex.offset.set((1 - u.rep * z) / 2 + Math.sin(u.phase) * 0.02 * u.rep, (1 - z) / 2 + Math.cos(u.phase * 0.7) * 0.02)
     }
 
     if (!focus) { cameraAt(p); camera.position.copy(camPos); camera.lookAt(camLook) }
