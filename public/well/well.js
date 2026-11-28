@@ -1,8 +1,8 @@
-// CardHQ — "The Well" intro. A scroll-driven Three.js scene: rings of curved screens
-// line a dark well, narrowing and turning faster with depth; each screen plays a
-// top-to-bottom scroll of a real CardHQ checklist. Click a screen to pull it off the
-// wall and unroll it. At the bottom a lone figure in Prussian-blue light watches
-// whichever screen you look at while one big screen cranks through the sets like a
+// CardHQ — "The Well" intro. A scroll-driven Three.js scene: rings of small card-shaped
+// windows line a dark well (two rows per ring), narrowing and turning faster with depth;
+// each window shows one card scan. All scans share one texture atlas and each ring is a
+// single merged mesh. Click a window to pull the card off the wall and unroll it. At the bottom a lone figure in Prussian-blue light watches
+// whichever card you look at while one big screen cranks through the cards like a
 // zoetrope. The finale lifts the camera until the well is a ring of light.
 //
 // Loaded at runtime by components/well-intro.js (no bundler; three comes from esm.sh).
@@ -17,7 +17,11 @@ import { GLTFLoader } from 'https://esm.sh/three@0.170.0/examples/jsm/loaders/GL
 const INK = '#050404'
 const BONE = '#f2ede4'
 const PRUSSIAN = 0x1f5f94   // Prussian blue (#003153), lifted so it reads as light
-const LEVELS = 6, PER_RING = 9, SPACING = 6.5, SCREEN_H = 4.2
+const LEVELS = 6, SPACING = 6.5
+const CARD_ASPECT = 5 / 7           // width / height of a trading card (2.5" x 3.5")
+const WIN_GAP = 0.1                 // gap between windows, world units
+const WIN_SEGS = 4                  // columns per window (curvature)
+const ROWS = 2
 const BOTTOM = -(LEVELS * SPACING) - 3
 const PAGE_W = 640, PAGE_H = 2560
 
@@ -150,10 +154,11 @@ function drawPage(set) {
   }
   return c
 }
-// A card scan framed for a curved screen: blurred, darkened copy behind, the card sharp in front.
+// A card scan framed for the wide zoetrope screen: blurred, darkened copy behind, the card
+// sharp in front. Draws into a canvas the caller owns (the zoetrope reuses two).
 const CARD_W = 1280, CARD_H = 640
-function drawCard(img, cw = CARD_W, ch = CARD_H) {
-  const c = document.createElement('canvas'); c.width = cw; c.height = ch
+function drawCard(c, img) {
+  const cw = c.width, ch = c.height
   const g = c.getContext('2d')
   g.fillStyle = '#050404'; g.fillRect(0, 0, cw, ch)
   const cover = Math.max(cw / img.width, ch / img.height) * 1.15
@@ -164,7 +169,41 @@ function drawCard(img, cw = CARD_W, ch = CARD_H) {
   const w = img.width * fit, h = img.height * fit
   g.shadowColor = 'rgba(0,0,0,0.7)'; g.shadowBlur = 40; g.shadowOffsetY = 10
   g.drawImage(img, (cw - w) / 2, (ch - h) / 2, w, h)
+  g.shadowColor = 'transparent'; g.shadowBlur = 0; g.shadowOffsetY = 0
   return c
+}
+
+// The scans are photos of a card on black with margin around it (some landscape). Find the
+// lit area on a small copy, then centre-crop that to card shape. Returns a source rect.
+function cardCrop(img) {
+  const S = 96, c = document.createElement('canvas'); c.width = c.height = S
+  const g = c.getContext('2d', { willReadFrequently: true })
+  g.drawImage(img, 0, 0, S, S)
+  let x0 = 0, x1 = S - 1, y0 = 0, y1 = S - 1
+  try {
+    const d = g.getImageData(0, 0, S, S).data
+    const lit = (x, y) => { const i = (y * S + x) * 4; return Math.max(d[i], d[i + 1], d[i + 2]) > 28 }
+    const colLit = x => { let n = 0; for (let y = 0; y < S; y++) n += lit(x, y); return n > S * 0.04 }
+    const rowLit = y => { let n = 0; for (let x = 0; x < S; x++) n += lit(x, y); return n > S * 0.04 }
+    while (x0 < x1 && !colLit(x0)) x0++
+    while (x1 > x0 && !colLit(x1)) x1--
+    while (y0 < y1 && !rowLit(y0)) y0++
+    while (y1 > y0 && !rowLit(y1)) y1--
+    if (x1 - x0 < S * 0.2 || y1 - y0 < S * 0.2) { x0 = y0 = 0; x1 = y1 = S - 1 }
+  } catch { /* tainted canvas: fall back to the whole frame */ }
+  const kx = img.width / S, ky = img.height / S
+  let bx = x0 * kx, by = y0 * ky, bw = (x1 - x0 + 1) * kx, bh = (y1 - y0 + 1) * ky
+  // centre-crop the lit box to 5:7
+  let sw = bw, sh = bh
+  if (sw / sh > CARD_ASPECT) sw = sh * CARD_ASPECT; else sh = sw / CARD_ASPECT
+  return { sx: bx + (bw - sw) / 2, sy: by + (bh - sh) / 2, sw, sh }
+}
+
+// Draw a cropped card into (x, y, w, h) with slightly rounded corners on the well's ink.
+function drawCropped(g, img, crop, x, y, w, h, r) {
+  g.save(); roundRect(g, x, y, w, h, r); g.clip()
+  g.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, x, y, w, h)
+  g.restore()
 }
 const loadImg = (src) => new Promise((res) => { const i = new Image(); i.decoding = 'async'; i.onload = () => res(i); i.onerror = () => res(null); i.src = src })
 
@@ -278,7 +317,7 @@ export async function start(root, { onExit } = {}) {
   // data + textures
   const deck = await fetch('/well/cards.json').then(r => r.json())
   const lowMem = innerWidth < 700 || (navigator.deviceMemory && navigator.deviceMemory <= 4)
-  const pick = deck.cards.slice(0, lowMem ? 16 : 28)
+  const pick = lowMem ? deck.cards.slice(0, 20) : deck.cards
   await Promise.race([
     Promise.all([document.fonts.load('800 50px "Barlow Condensed"'), document.fonts.load('500 17px Inter'), document.fonts.load('800 24px Inter')]),
     new Promise(r => setTimeout(r, 2500)),
@@ -286,13 +325,34 @@ export async function start(root, { onExit } = {}) {
   if (disposed) return
   const imgs = (await Promise.all(pick.map(c => loadImg('/well/cards/' + c.f)))).map((im, i) => im && { im, card: pick[i], n: deck.cards.indexOf(pick[i]) + 1 }).filter(Boolean)
   if (disposed) return
-  const cw = lowMem ? 1024 : CARD_W, ch = cw / 2
-  const pages = imgs.map(x => {
-    const t = new THREE.CanvasTexture(drawCard(x.im, cw, ch))
-    t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping
-    return t
-  })
+  imgs.forEach(x => { x.crop = cardCrop(x.im) })
   const sets = imgs.map(x => ({ name: deck.by + ' · No. ' + x.n, post: x.card.post }))
+
+  // One atlas holds every card. Each cell has a dark gutter so mipmaps don't bleed neighbours.
+  const CELL_W = lowMem ? 160 : 240, CELL_H = Math.round(CELL_W / CARD_ASPECT), PAD = 4
+  const SLOT_W = CELL_W + PAD * 2, SLOT_H = CELL_H + PAD * 2
+  const ACOLS = Math.ceil(Math.sqrt(imgs.length * SLOT_H / SLOT_W)), AROWS = Math.ceil(imgs.length / ACOLS)
+  const atlasCv = document.createElement('canvas'); atlasCv.width = ACOLS * SLOT_W; atlasCv.height = AROWS * SLOT_H
+  {
+    const g = atlasCv.getContext('2d'); g.fillStyle = INK; g.fillRect(0, 0, atlasCv.width, atlasCv.height)
+    imgs.forEach((x, i) => drawCropped(g, x.im, x.crop, (i % ACOLS) * SLOT_W + PAD, Math.floor(i / ACOLS) * SLOT_H + PAD, CELL_W, CELL_H, CELL_W * 0.035))
+  }
+  const atlas = new THREE.CanvasTexture(atlasCv)
+  atlas.colorSpace = THREE.SRGBColorSpace; atlas.flipY = false
+  const cellUV = i => {   // [u0, v0, u1, v1] with v down the canvas (flipY off)
+    const x = (i % ACOLS) * SLOT_W + PAD, y = Math.floor(i / ACOLS) * SLOT_H + PAD
+    return [x / atlasCv.width, y / atlasCv.height, (x + CELL_W) / atlasCv.width, (y + CELL_H) / atlasCv.height]
+  }
+
+  // Zoetrope: two reusable canvases (A = showing, B = next), redrawn as the reel advances.
+  const zCv = [0, 1].map(() => { const c = document.createElement('canvas'); c.width = lowMem ? 1024 : CARD_W; c.height = c.width / 2; return c })
+  const zTex = zCv.map(c => { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t })
+  const zDraw = (slot, i) => { drawCard(zCv[slot], imgs[i].im); zTex[slot].needsUpdate = true }
+  zDraw(0, 0); zDraw(1, 1 % imgs.length)
+
+  // Unrolled card: one reusable canvas, redrawn at full resolution from the scan on each click.
+  const focusCv = document.createElement('canvas'); focusCv.width = 720; focusCv.height = Math.round(720 / CARD_ASPECT)
+  const focusTex = new THREE.CanvasTexture(focusCv); focusTex.colorSpace = THREE.SRGBColorSpace
 
   // renderer
   const mobile = innerWidth < 700
@@ -302,42 +362,73 @@ export async function start(root, { onExit } = {}) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.95
   root.insertBefore(renderer.domElement, root.firstChild)
   renderer.domElement.style.pointerEvents = 'none'
-  pages.forEach(t => { t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()) })
+  atlas.anisotropy = focusTex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy())
 
   const scene = new THREE.Scene()
   scene.background = new THREE.Color(INK)
   scene.fog = new THREE.FogExp2(INK, 0.02)
   const camera = new THREE.PerspectiveCamera(mobile ? 74 : 60, innerWidth / innerHeight, 0.1, 400)
 
-  // rings of curved screens
-  const rings = [], screens = []
+  // rings of card windows: ROWS rows each, one merged mesh per ring, all sampling the atlas
+  const rings = [], wins = []   // wins[id] = { ring, a, y, r, angW, h, card }
   const bezelMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(BONE).multiplyScalar(1.5), toneMapped: false })
+  const ringMat = new THREE.MeshBasicMaterial({ map: atlas, vertexColors: true, side: THREE.DoubleSide })
+  const BASE = 0.85, HOVER = 1.15, GONE = 0.03
+  const VPW = (WIN_SEGS + 1) * 2   // vertices per window
+  // Point on a window: u 0..1 left→right as seen from inside the well, v 0..1 bottom→top.
+  const winPoint = (w, u, v, out) => {
+    const a = w.a - (u - 0.5) * w.angW
+    return out.set(Math.sin(a) * w.r, w.y + (v - 0.5) * w.h, Math.cos(a) * w.r)
+  }
+  const tv = new THREE.Vector3()
   for (let i = 0; i < LEVELS; i++) {
     const r = 13 - i * 1.25
     const group = new THREE.Group(); group.position.y = -i * SPACING - 1
-    group.userData = { speed: 0.045 * (1 + i * 0.55), dir: i % 2 ? -1 : 1, r }
-    const len = (Math.PI * 2 / PER_RING) * 0.84
-    const arcW = r * len
-    for (let k = 0; k < PER_RING; k++) {
-      const geo = new THREE.CylinderGeometry(r, r, SCREEN_H, 28, 1, true, -len / 2, len)
-      const uv = geo.attributes.uv; for (let j = 0; j < uv.count; j++) uv.setX(j, 1 - uv.getX(j))  // read correctly from inside
-      const setIdx = (k + i * 4) % sets.length
-      const tex = pages[setIdx].clone()
-      const rep = Math.min(1, (arcW / SCREEN_H) / 2)   // fraction of the 2:1 canvas width this screen shows
-      tex.repeat.set(rep, 1); tex.offset.set((1 - rep) / 2, 0)
-      tex.needsUpdate = true
-      const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide, color: 0xd8d8d8 })
-      const m = new THREE.Mesh(geo, mat)
-      m.rotation.y = (k / PER_RING) * Math.PI * 2
-      m.userData = { setIdx, tex, rep, phase: hash('p' + i + k) * 6.28, speed: 0.25 + hash('s' + i + k) * 0.3, aspect: arcW / SCREEN_H, ring: group }
-      group.add(m); screens.push(m)
+    group.userData = { speed: 0.045 * (1 + i * 0.55), dir: i % 2 ? -1 : 1, r, base: wins.length }
+    const count = Math.round(lerp(50, 25, i / (LEVELS - 1)))          // windows per row
+    const pitch = (Math.PI * 2 * r) / count
+    const ww = pitch - WIN_GAP, wh = ww / CARD_ASPECT
+    const angW = ww / r
+    const pos = [], uvs = [], cols = [], idx = []
+    for (let row = 0; row < ROWS; row++) {
+      const y = (row - (ROWS - 1) / 2) * (wh + WIN_GAP)
+      for (let k = 0; k < count; k++) {
+        const card = (k * 3 + row * 17 + i * 11) % imgs.length
+        const w = { ring: group, a: ((k + row * 0.5) / count) * Math.PI * 2, y, r, angW, h: wh, card, v0: 0 }
+        w.v0 = pos.length / 3
+        const [u0, v0, u1, v1] = cellUV(card), b = pos.length / 3
+        for (let s = 0; s <= WIN_SEGS; s++) {
+          const u = s / WIN_SEGS
+          for (const v of [0, 1]) {
+            winPoint(w, u, v, tv); pos.push(tv.x, tv.y, tv.z)
+            uvs.push(lerp(u0, u1, u), lerp(v1, v0, v)); cols.push(BASE, BASE, BASE)
+          }
+        }
+        for (let s = 0; s < WIN_SEGS; s++) { const q = b + s * 2; idx.push(q, q + 2, q + 1, q + 1, q + 2, q + 3) }
+        wins.push(w)
+      }
     }
-    for (const yy of [SCREEN_H / 2 + 0.35, -SCREEN_H / 2 - 0.35]) {
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3))
+    geo.setIndex(idx); geo.computeBoundingSphere()
+    const mesh = new THREE.Mesh(geo, ringMat); mesh.userData.ring = group
+    group.add(mesh); group.userData.mesh = mesh
+    const half = ROWS * (wh + WIN_GAP) / 2
+    for (const yy of [half + 0.25, -half - 0.25]) {
       const tor = new THREE.Mesh(new THREE.TorusGeometry(r, 0.018, 6, 160), bezelMat)
       tor.rotation.x = Math.PI / 2; tor.position.y = yy; group.add(tor)
     }
     scene.add(group); rings.push(group)
   }
+  const ringMeshes = rings.map(g => g.userData.mesh)
+  const setWinShade = (id, k) => {
+    const w = wins[id], col = w.ring.userData.mesh.geometry.attributes.color
+    for (let j = 0; j < VPW; j++) col.setXYZ(w.v0 + j, k, k, k)
+    col.needsUpdate = true
+  }
+  const winWorld = (id, out) => winPoint(wins[id], 0.5, 0.5, out).applyMatrix4(wins[id].ring.matrixWorld)
 
   // the bottom: pool of light, figure, zoetrope screen
   const poolTex = (() => {
@@ -384,7 +475,7 @@ export async function start(root, { onExit } = {}) {
 
   const zMat = new THREE.ShaderMaterial({
     side: THREE.DoubleSide, toneMapped: false, fog: false,
-    uniforms: { mapA: { value: pages[0] }, mapB: { value: pages[1] }, uProg: { value: 0 }, uSlits: { value: 16 }, uRep: { value: 0.32 }, uOffA: { value: 0 }, uOffB: { value: 0 }, uGlow: { value: 1.0 } },
+    uniforms: { mapA: { value: zTex[0] }, mapB: { value: zTex[1] }, uProg: { value: 0 }, uSlits: { value: 16 }, uRep: { value: 0.32 }, uOffA: { value: 0 }, uOffB: { value: 0 }, uGlow: { value: 1.0 } },
     vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
     fragmentShader: `
       uniform sampler2D mapA, mapB; uniform float uProg, uSlits, uRep, uOffA, uOffB, uGlow; varying vec2 vUv;
@@ -408,7 +499,7 @@ export async function start(root, { onExit } = {}) {
   { const uv = zGeo.attributes.uv; for (let j = 0; j < uv.count; j++) uv.setX(j, 1 - uv.getX(j)) }
   const zScreen = new THREE.Mesh(zGeo, zMat); zScreen.rotation.y = Math.PI; zScreen.position.y = BOTTOM + 2.9; scene.add(zScreen)
   zMat.uniforms.uRep.value = Math.min(1, 2 / ((zR * zLen) / zH))   // 2:1 canvas on a wider screen: crop top/bottom
-  const z = { a: 0, b: 1, t: 0, offA: 0, offB: 0, lastSlit: -1 }
+  const z = { a: 0, b: 1 % imgs.length, sa: 0, t: 0, offA: 0, offB: 0, lastSlit: -1 }   // sa = canvas slot showing card a
 
   // post: bloom → output → grain / vignette / speed streaks
   const composer = new EffectComposer(renderer)
@@ -441,24 +532,30 @@ export async function start(root, { onExit } = {}) {
   const ray = new THREE.Raycaster()
   let hovered = null, focus = null
   scroller.addEventListener('pointermove', e => { pointer.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1) })
-  scroller.addEventListener('click', () => { if (!focus && hovered) openScreen(hovered) })
+  scroller.addEventListener('click', () => { if (!focus && hovered != null) openScreen(hovered) })
   const onKey = e => { if (e.key === 'Escape' && focus) closeScreen() }
   addEventListener('keydown', onKey)
   $('[data-close]').addEventListener('click', () => closeScreen())
 
-  // click: pull a screen off the wall and unroll it flat toward you
-  function openScreen(m) {
-    const geo = m.geometry.clone()
-    m.updateMatrixWorld()
-    const pos = geo.attributes.position, curved = new Float32Array(pos.array.length)
-    const v = new THREE.Vector3()
-    for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld); curved.set([v.x, v.y, v.z], i * 3) }
-    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: m.userData.tex, side: THREE.DoubleSide, toneMapped: true, fog: false }))
+  // click: pull a card off the wall and unroll it flat toward you
+  const FX = 12, FY = 8   // focus mesh segments
+  const focusGeoTpl = new THREE.PlaneGeometry(1, 1, FX, FY)   // uv 0..1; positions rewritten every frame
+  function curvedInto(id, geo, out) {
+    const w = wins[id], uv = geo.attributes.uv; w.ring.updateMatrixWorld()
+    for (let i = 0; i < uv.count; i++) { winPoint(w, uv.getX(i), uv.getY(i), tv).applyMatrix4(w.ring.matrixWorld); out.set([tv.x, tv.y, tv.z], i * 3) }
+  }
+  function openScreen(id) {
+    const w = wins[id], x = imgs[w.card]
+    { const g = focusCv.getContext('2d'); g.fillStyle = INK; g.fillRect(0, 0, focusCv.width, focusCv.height)
+      drawCropped(g, x.im, x.crop, 0, 0, focusCv.width, focusCv.height, focusCv.width * 0.03); focusTex.needsUpdate = true }
+    const geo = focusGeoTpl.clone(), curved = new Float32Array(geo.attributes.position.array.length)
+    curvedInto(id, geo, curved)
+    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: focusTex, side: THREE.DoubleSide, toneMapped: true, fog: false }))
     mesh.frustumCulled = false; mesh.renderOrder = 10
-    scene.add(mesh); m.visible = false
-    focus = { m, mesh, curved, t: 0, dir: 1 }
+    scene.add(mesh); setWinShade(id, GONE)
+    focus = { id, mesh, curved, t: 0, dir: 1 }
     scroller.style.overflowY = 'hidden'
-    const s = sets[m.userData.setIdx]
+    const s = sets[w.card]
     panel.querySelector('b').textContent = s.name
     panel.querySelector('span').textContent = 'From the collection'
     const open = panel.querySelector('[data-open]'); open.href = s.post; open.target = '_blank'; open.rel = 'noreferrer'
@@ -467,9 +564,7 @@ export async function start(root, { onExit } = {}) {
   function closeScreen() {
     if (!focus || focus.dir < 0) return
     focus.dir = -1; panel.classList.remove('on')
-    focus.m.updateMatrixWorld()
-    const pos = focus.m.geometry.attributes.position, v = new THREE.Vector3()
-    for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i).applyMatrix4(focus.m.matrixWorld); focus.curved.set([v.x, v.y, v.z], i * 3) }
+    curvedInto(focus.id, focus.mesh.geometry, focus.curved)   // the ring kept turning: fly back to where the slot is now
     if (audio && !muted) audio.whoosh(false)
   }
   const flatV = new THREE.Vector3()
@@ -478,12 +573,12 @@ export async function start(root, { onExit } = {}) {
     f.t = clamp(f.t + f.dir * dt / 0.95, 0, 1)
     const e = ease(f.t)
     const d = 5.2, vh = 2 * d * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), vw = vh * camera.aspect
-    let H = vh * 0.6, W = H * f.m.userData.aspect
-    if (W > vw * 0.9) { W = vw * 0.9; H = W / f.m.userData.aspect }
+    let H = vh * 0.6, W = H * CARD_ASPECT
+    if (W > vw * 0.9) { W = vw * 0.9; H = W / CARD_ASPECT }
     const pos = f.mesh.geometry.attributes.position, uv = f.mesh.geometry.attributes.uv
     for (let i = 0; i < pos.count; i++) {
       const u = uv.getX(i), vv = uv.getY(i)
-      flatV.set((u - 0.5) * W, (vv - 0.5) * H + vh * 0.09, -d).applyMatrix4(camera.matrixWorld)
+      flatV.set((u - 0.5) * W, (vv - 0.5) * H + vh * 0.1, -d).applyMatrix4(camera.matrixWorld)
       // unroll: columns flatten in order from the centre outward
       const col = Math.abs(u - 0.5) * 2
       const ce = ease(clamp(e * 1.35 - col * 0.35, 0, 1))
@@ -493,7 +588,7 @@ export async function start(root, { onExit } = {}) {
     if (f.dir > 0 && f.t > 0.85) panel.classList.add('on')
     if (f.dir < 0 && f.t === 0) {
       scene.remove(f.mesh); f.mesh.geometry.dispose(); f.mesh.material.dispose()
-      f.m.visible = true; focus = null; scroller.style.overflowY = 'auto'
+      setWinShade(f.id, f.id === hovered ? HOVER : BASE); focus = null; scroller.style.overflowY = 'auto'
     }
   }
 
@@ -536,13 +631,6 @@ export async function start(root, { onExit } = {}) {
 
     const slow = focus ? 0.08 : 1
     for (const g of rings) g.rotation.y += g.userData.dir * g.userData.speed * (1 + vel * 9) * dt * slow
-    for (const m of screens) {   // slow push-in and drift on each scan; scrolling speeds it up
-      const u = m.userData
-      u.phase += u.speed * (1 + vel * 10) * dt * slow
-      const z = 0.9 + 0.06 * Math.sin(u.phase * 0.5)
-      u.tex.repeat.set(u.rep * z, z)
-      u.tex.offset.set((1 - u.rep * z) / 2 + Math.sin(u.phase) * 0.02 * u.rep, (1 - z) / 2 + Math.cos(u.phase * 0.7) * 0.02)
-    }
 
     if (!focus) { cameraAt(p); camera.position.copy(camPos); camera.lookAt(camLook) }
     camera.updateMatrixWorld()
@@ -560,8 +648,10 @@ export async function start(root, { onExit } = {}) {
       if (audio && !muted && near > 0.05) audio.clack(0.22 * near, 1 + slit * 0.02)
     }
     if (prog >= 1) {
-      z.a = z.b; z.b = (z.b + 1) % sets.length; z.offA = z.offB; z.offB = 0; z.t = 0; z.lastSlit = -1; prog = 0
-      zMat.uniforms.mapA.value = pages[z.a]; zMat.uniforms.mapB.value = pages[z.b]
+      // B becomes the showing card; the old A canvas is redrawn with the next card
+      z.a = z.b; z.b = (z.b + 1) % imgs.length; z.sa ^= 1; z.offA = z.offB; z.offB = 0; z.t = 0; z.lastSlit = -1; prog = 0
+      zDraw(z.sa ^ 1, z.b)
+      zMat.uniforms.mapA.value = zTex[z.sa]; zMat.uniforms.mapB.value = zTex[z.sa ^ 1]
     }
     zMat.uniforms.uProg.value = prog; zMat.uniforms.uOffA.value = z.offA; zMat.uniforms.uOffB.value = z.offB
     zname.style.opacity = String(seg(p, 0.78, 0.82) * (1 - seg(p, 0.9, 0.93)))
@@ -570,21 +660,21 @@ export async function start(root, { onExit } = {}) {
     // hover + who the figure watches
     if (!focus && frame % 2 === 0) {
       ray.setFromCamera(pointer, camera)
-      const hit = ray.intersectObjects(screens, false)[0]
-      const h = hit && hit.distance < 40 ? hit.object : null
+      const hit = ray.intersectObjects(ringMeshes, false)[0]
+      const h = hit && hit.distance < 40 ? hit.object.userData.ring.userData.base + Math.floor(hit.faceIndex / (WIN_SEGS * 2)) : null
       if (h !== hovered) {
-        if (hovered) hovered.material.color.setHex(0xd8d8d8)
-        hovered = h; if (hovered) hovered.material.color.setScalar(1.15)
-        scroller.style.cursor = hovered ? 'pointer' : ''
+        if (hovered != null) setWinShade(hovered, BASE)
+        hovered = h; if (hovered != null) setWinShade(hovered, HOVER)
+        scroller.style.cursor = hovered != null ? 'pointer' : ''
       }
     }
     if (frame % 4 === 0) {
-      let target = focus ? focus.m : hovered
-      if (!target) {
+      let target = focus ? focus.id : hovered
+      if (target == null) {
         camera.getWorldDirection(fwd); let best = -1
-        for (const m of screens) { m.getWorldPosition(sp); const d = sp.sub(camera.position).normalize().dot(fwd); if (d > best) { best = d; target = m } }
+        for (let id = 0; id < wins.length; id++) { const d = winWorld(id, sp).sub(camera.position).normalize().dot(fwd); if (d > best) { best = d; target = id } }
       }
-      if (target) target.getWorldPosition(watchPos)
+      if (target != null) winWorld(target, watchPos)
     }
     const want = Math.atan2(watchPos.x - figure.position.x, watchPos.z - figure.position.z)
     let dY = want - figYaw; dY = Math.atan2(Math.sin(dY), Math.cos(dY))
@@ -618,7 +708,7 @@ export async function start(root, { onExit } = {}) {
     removeEventListener('resize', onResize); removeEventListener('keydown', onKey)
     audio && audio.close()
     scene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { o.material.map && o.material.map.dispose(); o.material.dispose() } })
-    pages.forEach(t => t.dispose())
+    ;[atlas, focusTex, ...zTex].forEach(t => t.dispose()); focusGeoTpl.dispose()
     composer.dispose && composer.dispose()
     renderer.dispose(); renderer.forceContextLoss()
     style.remove(); root.innerHTML = ''
