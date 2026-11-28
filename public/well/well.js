@@ -1,7 +1,9 @@
-// CardHQ — "The Well" intro. A scroll-driven Three.js scene: rings of small card-shaped
-// windows line a dark well (two rows per ring), narrowing and turning faster with depth;
-// each window shows one card scan. All scans share one texture atlas and each ring is a
-// single merged mesh. Click a window to pull the card off the wall and unroll it. At the bottom a lone figure in Prussian-blue light watches
+// CardHQ — "The Well" intro. A scroll-driven Three.js scene: rings of wide landscape panes
+// line a dark well (two rows per ring), each pane framing one card scan upright over a
+// blurred copy of itself. Rings don't spin: each one holds, then slides exactly one pane
+// along and settles, alternating direction, and the pane you're facing steps forward.
+// All scans share one texture atlas and each ring is a single merged mesh. Click a pane to
+// pull the card off the wall and unroll it. At the bottom a lone figure in Prussian-blue light watches
 // whichever card you look at while one big screen cranks through the cards like a
 // zoetrope. The finale lifts the camera until the well is a ring of light.
 //
@@ -19,9 +21,13 @@ const BONE = '#f2ede4'
 const PRUSSIAN = 0x1f5f94   // Prussian blue (#003153), lifted so it reads as light
 const LEVELS = 6, SPACING = 6.5
 const CARD_ASPECT = 5 / 7           // width / height of a trading card (2.5" x 3.5")
-const WIN_GAP = 0.1                 // gap between windows, world units
-const WIN_SEGS = 4                  // columns per window (curvature)
+const PANE_ASPECT = 1.6             // width / height of a wall pane (landscape, like the reference)
+const PANE_W = 4.4                  // target pane width, world units; each ring fits as many as its radius allows
+const WIN_GAP = 0.22                // gap between panes, world units
+const WIN_SEGS = 6                  // columns per pane (curvature)
 const ROWS = 2
+const STEP_HOLD = 2.2, STEP_MOVE = 0.9       // pane step: seconds resting, seconds sliding one pane over
+const POP = 0.9                     // how far the faced pane steps toward the centre
 const BOTTOM = -(LEVELS * SPACING) - 3
 const PAGE_W = 640, PAGE_H = 2560
 
@@ -201,6 +207,24 @@ function cardCrop(img) {
   return { sx: bx + (bw - sw) / 2, sy: by + (bh - sh) / 2, sw, sh, rot }
 }
 
+// A wall pane: the scan shrunk to a few pixels and stretched back over the pane (a cheap blur
+// that works in every browser), dimmed, with the card upright and sharp in the middle.
+// Returns the card's share of the pane ({ fu, fv }) so a click can lift just the card.
+const tinyCv = document.createElement('canvas'); tinyCv.width = 24; tinyCv.height = 15
+function drawPane(g, img, crop, x, y, w, h) {
+  const t = tinyCv.getContext('2d')
+  t.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, tinyCv.width, tinyCv.height)
+  g.save(); g.fillStyle = INK; g.fillRect(x, y, w, h)
+  g.imageSmoothingEnabled = true; g.globalAlpha = 0.38
+  g.drawImage(tinyCv, 0, 0, tinyCv.width, tinyCv.height, x, y, w, h)
+  g.restore()
+  const A = crop.sw / crop.sh
+  let ch = h * 0.86, cw = ch * A
+  if (cw > w * 0.9) { cw = w * 0.9; ch = cw / A }
+  drawCropped(g, img, crop, x + (w - cw) / 2, y + (h - ch) / 2, cw, ch, Math.min(cw, ch) * 0.035)
+  return { fu: cw / w, fv: ch / h }
+}
+
 // Draw a cropped card into (x, y, w, h) with slightly rounded corners on the well's ink.
 // turn: draw a landscape card rotated 90° clockwise to fill a portrait box.
 function drawCropped(g, img, crop, x, y, w, h, r, turn = false) {
@@ -332,14 +356,14 @@ export async function start(root, { onExit } = {}) {
   imgs.forEach(x => { x.crop = cardCrop(x.im) })
   const sets = imgs.map(x => ({ name: deck.by + ' · No. ' + x.n, post: x.card.post }))
 
-  // One atlas holds every card. Each cell has a dark gutter so mipmaps don't bleed neighbours.
-  const CELL_W = lowMem ? 160 : 240, CELL_H = Math.round(CELL_W / CARD_ASPECT), PAD = 4
+  // One atlas holds every pane. Each cell has a dark gutter so mipmaps don't bleed neighbours.
+  const CELL_W = lowMem ? 224 : 352, CELL_H = Math.round(CELL_W / PANE_ASPECT), PAD = 4
   const SLOT_W = CELL_W + PAD * 2, SLOT_H = CELL_H + PAD * 2
   const ACOLS = Math.ceil(Math.sqrt(imgs.length * SLOT_H / SLOT_W)), AROWS = Math.ceil(imgs.length / ACOLS)
   const atlasCv = document.createElement('canvas'); atlasCv.width = ACOLS * SLOT_W; atlasCv.height = AROWS * SLOT_H
   {
     const g = atlasCv.getContext('2d'); g.fillStyle = INK; g.fillRect(0, 0, atlasCv.width, atlasCv.height)
-    imgs.forEach((x, i) => drawCropped(g, x.im, x.crop, (i % ACOLS) * SLOT_W + PAD, Math.floor(i / ACOLS) * SLOT_H + PAD, CELL_W, CELL_H, CELL_W * 0.035, x.crop.rot))
+    imgs.forEach((x, i) => { x.pane = drawPane(g, x.im, x.crop, (i % ACOLS) * SLOT_W + PAD, Math.floor(i / ACOLS) * SLOT_H + PAD, CELL_W, CELL_H) })
   }
   const atlas = new THREE.CanvasTexture(atlasCv)
   atlas.colorSpace = THREE.SRGBColorSpace; atlas.flipY = false
@@ -381,25 +405,27 @@ export async function start(root, { onExit } = {}) {
   const BASE = 0.85, HOVER = 1.15, GONE = 0.03
   const VPW = (WIN_SEGS + 1) * 2   // vertices per window
   // Point on a window: u 0..1 left→right as seen from inside the well, v 0..1 bottom→top.
+  // w.pop (0..1) pulls the pane toward the centre, keeping its width.
   const winPoint = (w, u, v, out) => {
-    const a = w.a - (u - 0.5) * w.angW
-    return out.set(Math.sin(a) * w.r, w.y + (v - 0.5) * w.h, Math.cos(a) * w.r)
+    const r = w.r - w.pop * POP, a = w.a - (u - 0.5) * w.angW * (w.r / r)
+    return out.set(Math.sin(a) * r, w.y + (v - 0.5) * w.h, Math.cos(a) * r)
   }
   const tv = new THREE.Vector3()
   for (let i = 0; i < LEVELS; i++) {
     const r = 13 - i * 1.25
     const group = new THREE.Group(); group.position.y = -i * SPACING - 1
-    group.userData = { speed: 0.045 * (1 + i * 0.55), dir: i % 2 ? -1 : 1, r, base: wins.length }
-    const count = Math.round(lerp(50, 25, i / (LEVELS - 1)))          // windows per row
+    const count = Math.max(8, Math.ceil((Math.PI * 2 * r) / (PANE_W + WIN_GAP)))   // panes per row
     const pitch = (Math.PI * 2 * r) / count
-    const ww = pitch - WIN_GAP, wh = ww / CARD_ASPECT
+    const ww = pitch - WIN_GAP, wh = ww / PANE_ASPECT
     const angW = ww / r
+    // stepping: k panes moved so far, t = time into the current hold+slide (staggered per ring)
+    group.userData = { dir: i % 2 ? -1 : 1, r, base: wins.length, stepA: (Math.PI * 2) / count, k: 0, t: (i * 0.53) % (STEP_HOLD + STEP_MOVE) }
     const pos = [], uvs = [], cols = [], idx = []
     for (let row = 0; row < ROWS; row++) {
       const y = (row - (ROWS - 1) / 2) * (wh + WIN_GAP)
       for (let k = 0; k < count; k++) {
         const card = (k * 3 + row * 17 + i * 11) % imgs.length
-        const w = { ring: group, a: ((k + row * 0.5) / count) * Math.PI * 2, y, r, angW, h: wh, card, v0: 0 }
+        const w = { ring: group, a: (k / count) * Math.PI * 2, y, r, angW, h: wh, card, v0: 0, pop: 0 }
         w.v0 = pos.length / 3
         const [u0, v0, u1, v1] = cellUV(card), b = pos.length / 3
         for (let s = 0; s <= WIN_SEGS; s++) {
@@ -434,6 +460,14 @@ export async function start(root, { onExit } = {}) {
     col.needsUpdate = true
   }
   const winWorld = (id, out) => winPoint(wins[id], 0.5, 0.5, out).applyMatrix4(wins[id].ring.matrixWorld)
+  // rewrite one pane's vertices (after its pop changes)
+  const setWinGeo = id => {
+    const w = wins[id], p = w.ring.userData.mesh.geometry.attributes.position
+    for (let s = 0, j = w.v0; s <= WIN_SEGS; s++) for (const v of [0, 1]) { winPoint(w, s / WIN_SEGS, v, tv); p.setXYZ(j++, tv.x, tv.y, tv.z) }
+    p.needsUpdate = true
+  }
+  let featured = null      // the pane you're facing; it steps forward
+  const popping = new Set()
 
   // the bottom: pool of light, figure, zoetrope screen
   const poolTex = (() => {
@@ -547,11 +581,12 @@ export async function start(root, { onExit } = {}) {
   const focusGeoTpl = new THREE.PlaneGeometry(1, 1, FX, FY)   // uv 0..1; positions rewritten every frame
   // A turned landscape card sits in its slot rotated: card point (u, v) is slot point (v, 1 - u),
   // so it straightens up as it flies out.
+  // The card sits upright in the middle of its pane, so it lifts off from that patch.
   function curvedInto(id, geo, out) {
-    const w = wins[id], uv = geo.attributes.uv, turn = imgs[w.card].crop.rot; w.ring.updateMatrixWorld()
+    const w = wins[id], uv = geo.attributes.uv, { fu, fv } = imgs[w.card].pane; w.ring.updateMatrixWorld()
     for (let i = 0; i < uv.count; i++) {
-      const u = uv.getX(i), v = uv.getY(i)
-      ;(turn ? winPoint(w, v, 1 - u, tv) : winPoint(w, u, v, tv)).applyMatrix4(w.ring.matrixWorld); out.set([tv.x, tv.y, tv.z], i * 3)
+      const u = 0.5 + (uv.getX(i) - 0.5) * fu, v = 0.5 + (uv.getY(i) - 0.5) * fv
+      winPoint(w, u, v, tv).applyMatrix4(w.ring.matrixWorld); out.set([tv.x, tv.y, tv.z], i * 3)
     }
   }
   function openScreen(id) {
@@ -576,7 +611,7 @@ export async function start(root, { onExit } = {}) {
   function closeScreen() {
     if (!focus || focus.dir < 0) return
     focus.dir = -1; panel.classList.remove('on')
-    curvedInto(focus.id, focus.mesh.geometry, focus.curved)   // the ring kept turning: fly back to where the slot is now
+    curvedInto(focus.id, focus.mesh.geometry, focus.curved)   // the ring may have stepped: fly back to where the pane is now
     if (audio && !muted) audio.whoosh(false)
   }
   const flatV = new THREE.Vector3()
@@ -641,8 +676,23 @@ export async function start(root, { onExit } = {}) {
     vel = lerp(vel, clamp(raw * 4.5, 0, 1.6), 1 - Math.pow(0.02, dt))
     look.x = lerp(look.x, pointer.x, 1 - Math.pow(0.05, dt)); look.y = lerp(look.y, pointer.y, 1 - Math.pow(0.05, dt))
 
-    const slow = focus ? 0.08 : 1
-    for (const g of rings) g.rotation.y += g.userData.dir * g.userData.speed * (1 + vel * 9) * dt * slow
+    // panes: each ring rests, then slides exactly one pane over and settles (scrolling hurries
+    // the rest). Rings stop while a card is open.
+    if (!focus) for (const g of rings) {
+      const u = g.userData
+      u.t += dt * (1 + vel * 2.5)
+      if (u.t >= STEP_HOLD + STEP_MOVE) {
+        u.t -= STEP_HOLD + STEP_MOVE; u.k++
+        if (audio && !muted) audio.clack(0.07, 0.55)
+      }
+      g.rotation.y = u.dir * (u.k + ease(clamp((u.t - STEP_HOLD) / STEP_MOVE, 0, 1))) * u.stepA
+    }
+    // the faced pane eases forward, the one before it eases back
+    for (const id of popping) {
+      const w = wins[id], want = id === featured ? 1 : 0
+      w.pop = lerp(w.pop, want, 1 - Math.pow(0.004, dt)); if (Math.abs(w.pop - want) < 0.002) w.pop = want
+      setWinGeo(id); if (w.pop === 0 && want === 0) popping.delete(id)
+    }
 
     if (!focus) { cameraAt(p); camera.position.copy(camPos); camera.lookAt(camLook) }
     camera.updateMatrixWorld()
@@ -681,11 +731,13 @@ export async function start(root, { onExit } = {}) {
       }
     }
     if (frame % 4 === 0) {
-      let target = focus ? focus.id : hovered
-      if (target == null) {
-        camera.getWorldDirection(fwd); let best = -1
-        for (let id = 0; id < wins.length; id++) { const d = winWorld(id, sp).sub(camera.position).normalize().dot(fwd); if (d > best) { best = d; target = id } }
+      camera.getWorldDirection(fwd); let best = -1, ahead = null
+      for (let id = 0; id < wins.length; id++) { const d = winWorld(id, sp).sub(camera.position).normalize().dot(fwd); if (d > best) { best = d; ahead = id } }
+      if (!focus) {
+        const f = best > 0.93 && p < 0.76 ? ahead : null
+        if (f !== featured) { featured = f; if (f != null) popping.add(f) }
       }
+      const target = focus ? focus.id : hovered != null ? hovered : ahead
       if (target != null) winWorld(target, watchPos)
     }
     const want = Math.atan2(watchPos.x - figure.position.x, watchPos.z - figure.position.z)
