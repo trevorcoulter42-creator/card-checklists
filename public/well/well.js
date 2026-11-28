@@ -26,7 +26,7 @@ const PANE_W = 4.4                  // target pane width, world units; each ring
 const WIN_GAP = 0.22                // gap between panes, world units
 const WIN_SEGS = 6                  // columns per pane (curvature)
 const ROWS = 2
-const HOLD = 2.2, MOVE = 0.9        // pane step: seconds resting, seconds sliding one pane over
+const STEP_HOLD = 2.2, STEP_MOVE = 0.9       // pane step: seconds resting, seconds sliding one pane over
 const POP = 0.9                     // how far the faced pane steps toward the centre
 const BOTTOM = -(LEVELS * SPACING) - 3
 const PAGE_W = 640, PAGE_H = 2560
@@ -419,7 +419,7 @@ export async function start(root, { onExit } = {}) {
     const ww = pitch - WIN_GAP, wh = ww / PANE_ASPECT
     const angW = ww / r
     // stepping: k panes moved so far, t = time into the current hold+slide (staggered per ring)
-    group.userData = { dir: i % 2 ? -1 : 1, r, base: wins.length, stepA: (Math.PI * 2) / count, k: 0, t: (i * 0.53) % (HOLD + MOVE) }
+    group.userData = { dir: i % 2 ? -1 : 1, r, base: wins.length, stepA: (Math.PI * 2) / count, k: 0, t: (i * 0.53) % (STEP_HOLD + STEP_MOVE) }
     const pos = [], uvs = [], cols = [], idx = []
     for (let row = 0; row < ROWS; row++) {
       const y = (row - (ROWS - 1) / 2) * (wh + WIN_GAP)
@@ -681,11 +681,11 @@ export async function start(root, { onExit } = {}) {
     if (!focus) for (const g of rings) {
       const u = g.userData
       u.t += dt * (1 + vel * 2.5)
-      if (u.t >= HOLD + MOVE) {
-        u.t -= HOLD + MOVE; u.k++
+      if (u.t >= STEP_HOLD + STEP_MOVE) {
+        u.t -= STEP_HOLD + STEP_MOVE; u.k++
         if (audio && !muted) audio.clack(0.07, 0.55)
       }
-      g.rotation.y = u.dir * (u.k + ease(clamp((u.t - HOLD) / MOVE, 0, 1))) * u.stepA
+      g.rotation.y = u.dir * (u.k + ease(clamp((u.t - STEP_HOLD) / STEP_MOVE, 0, 1))) * u.stepA
     }
     // the faced pane eases forward, the one before it eases back
     for (const id of popping) {
