@@ -332,19 +332,19 @@ export async function start(root, { onExit } = {}) {
   scene.add(new THREE.HemisphereLight(0x1a2a40, 0x050404, 0.35))
   const rim = new THREE.PointLight(0xf2ede4, 22, 14, 2); rim.position.set(0, BOTTOM + 2.8, -4.2); scene.add(rim)
 
-  // The figure: a rigged human (Soldier.glb from the three.js examples, a Mixamo character)
-  // playing its idle loop. The outer group's +Z is "forward" for the watch-the-screen yaw below.
+  // The figure: a rigged human silhouette (Mixamo's X Bot, from the three.js examples)
+  // playing its idle loop, painted solid dark so it reads as a shadowed person in the blue
+  // pool. The outer group's +Z is "forward" for the watch-the-screen yaw below.
   const figure = new THREE.Group(); figure.position.y = BOTTOM
   let mixer = null
-  new GLTFLoader().load('/well/soldier.glb', gltf => {
+  const figMat = new THREE.MeshStandardMaterial({ color: 0x0d0f14, roughness: 0.55, metalness: 0.1 })
+  new GLTFLoader().load('/well/figure.glb', gltf => {
     if (disposed) return
-    const model = gltf.scene
-    model.rotation.y = Math.PI // the soldier faces -Z; turn it to face the group's +Z
+    const model = gltf.scene // X Bot already faces +Z
     model.traverse(o => {
       if (!o.isMesh) return
       o.frustumCulled = false // skinned bounds don't follow the animation
-      const m = o.material
-      if (m) { m.color && m.color.multiplyScalar(0.55); m.roughness = 0.6; m.metalness = 0.15 } // a dark figure in the blue pool
+      o.material.dispose(); o.material = figMat
     })
     const box = new THREE.Box3().setFromObject(model)
     model.scale.setScalar(2.85 / Math.max(0.01, box.max.y - box.min.y)) // same height as the old figure
