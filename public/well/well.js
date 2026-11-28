@@ -174,7 +174,8 @@ function drawCard(c, img) {
 }
 
 // The scans are photos of a card on black with margin around it (some landscape). Find the
-// lit area on a small copy, then centre-crop that to card shape. Returns a source rect.
+// lit area on a small copy, then centre-crop that to card shape. Landscape cards (lit area
+// wider than tall) keep their 7:5 shape and are drawn turned 90° (rot), like in a binder page.
 function cardCrop(img) {
   const S = 96, c = document.createElement('canvas'); c.width = c.height = S
   const g = c.getContext('2d', { willReadFrequently: true })
@@ -193,16 +194,19 @@ function cardCrop(img) {
   } catch { /* tainted canvas: fall back to the whole frame */ }
   const kx = img.width / S, ky = img.height / S
   let bx = x0 * kx, by = y0 * ky, bw = (x1 - x0 + 1) * kx, bh = (y1 - y0 + 1) * ky
-  // centre-crop the lit box to 5:7
+  const rot = bw > bh * 1.1, A = rot ? 1 / CARD_ASPECT : CARD_ASPECT
+  // centre-crop the lit box to card shape (5:7, or 7:5 for landscape)
   let sw = bw, sh = bh
-  if (sw / sh > CARD_ASPECT) sw = sh * CARD_ASPECT; else sh = sw / CARD_ASPECT
-  return { sx: bx + (bw - sw) / 2, sy: by + (bh - sh) / 2, sw, sh }
+  if (sw / sh > A) sw = sh * A; else sh = sw / A
+  return { sx: bx + (bw - sw) / 2, sy: by + (bh - sh) / 2, sw, sh, rot }
 }
 
 // Draw a cropped card into (x, y, w, h) with slightly rounded corners on the well's ink.
-function drawCropped(g, img, crop, x, y, w, h, r) {
+// turn: draw a landscape card rotated 90° clockwise to fill a portrait box.
+function drawCropped(g, img, crop, x, y, w, h, r, turn = false) {
   g.save(); roundRect(g, x, y, w, h, r); g.clip()
-  g.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, x, y, w, h)
+  if (turn) { g.translate(x + w / 2, y + h / 2); g.rotate(Math.PI / 2); g.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, -h / 2, -w / 2, h, w) }
+  else g.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, x, y, w, h)
   g.restore()
 }
 const loadImg = (src) => new Promise((res) => { const i = new Image(); i.decoding = 'async'; i.onload = () => res(i); i.onerror = () => res(null); i.src = src })
@@ -335,7 +339,7 @@ export async function start(root, { onExit } = {}) {
   const atlasCv = document.createElement('canvas'); atlasCv.width = ACOLS * SLOT_W; atlasCv.height = AROWS * SLOT_H
   {
     const g = atlasCv.getContext('2d'); g.fillStyle = INK; g.fillRect(0, 0, atlasCv.width, atlasCv.height)
-    imgs.forEach((x, i) => drawCropped(g, x.im, x.crop, (i % ACOLS) * SLOT_W + PAD, Math.floor(i / ACOLS) * SLOT_H + PAD, CELL_W, CELL_H, CELL_W * 0.035))
+    imgs.forEach((x, i) => drawCropped(g, x.im, x.crop, (i % ACOLS) * SLOT_W + PAD, Math.floor(i / ACOLS) * SLOT_H + PAD, CELL_W, CELL_H, CELL_W * 0.035, x.crop.rot))
   }
   const atlas = new THREE.CanvasTexture(atlasCv)
   atlas.colorSpace = THREE.SRGBColorSpace; atlas.flipY = false
@@ -351,6 +355,7 @@ export async function start(root, { onExit } = {}) {
   zDraw(0, 0); zDraw(1, 1 % imgs.length)
 
   // Unrolled card: one reusable canvas, redrawn at full resolution from the scan on each click.
+  // Landscape cards unroll upright, so the canvas flips between 720x1008 and 1008x720.
   const focusCv = document.createElement('canvas'); focusCv.width = 720; focusCv.height = Math.round(720 / CARD_ASPECT)
   const focusTex = new THREE.CanvasTexture(focusCv); focusTex.colorSpace = THREE.SRGBColorSpace
 
@@ -540,20 +545,27 @@ export async function start(root, { onExit } = {}) {
   // click: pull a card off the wall and unroll it flat toward you
   const FX = 12, FY = 8   // focus mesh segments
   const focusGeoTpl = new THREE.PlaneGeometry(1, 1, FX, FY)   // uv 0..1; positions rewritten every frame
+  // A turned landscape card sits in its slot rotated: card point (u, v) is slot point (v, 1 - u),
+  // so it straightens up as it flies out.
   function curvedInto(id, geo, out) {
-    const w = wins[id], uv = geo.attributes.uv; w.ring.updateMatrixWorld()
-    for (let i = 0; i < uv.count; i++) { winPoint(w, uv.getX(i), uv.getY(i), tv).applyMatrix4(w.ring.matrixWorld); out.set([tv.x, tv.y, tv.z], i * 3) }
+    const w = wins[id], uv = geo.attributes.uv, turn = imgs[w.card].crop.rot; w.ring.updateMatrixWorld()
+    for (let i = 0; i < uv.count; i++) {
+      const u = uv.getX(i), v = uv.getY(i)
+      ;(turn ? winPoint(w, v, 1 - u, tv) : winPoint(w, u, v, tv)).applyMatrix4(w.ring.matrixWorld); out.set([tv.x, tv.y, tv.z], i * 3)
+    }
   }
   function openScreen(id) {
     const w = wins[id], x = imgs[w.card]
+    const fw = x.crop.rot ? 1008 : 720, fh = x.crop.rot ? 720 : 1008
+    if (focusCv.width !== fw) { focusCv.width = fw; focusCv.height = fh; focusTex.dispose() }   // new size: re-allocate on the GPU
     { const g = focusCv.getContext('2d'); g.fillStyle = INK; g.fillRect(0, 0, focusCv.width, focusCv.height)
-      drawCropped(g, x.im, x.crop, 0, 0, focusCv.width, focusCv.height, focusCv.width * 0.03); focusTex.needsUpdate = true }
+      drawCropped(g, x.im, x.crop, 0, 0, focusCv.width, focusCv.height, Math.min(fw, fh) * 0.03); focusTex.needsUpdate = true }
     const geo = focusGeoTpl.clone(), curved = new Float32Array(geo.attributes.position.array.length)
     curvedInto(id, geo, curved)
     const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: focusTex, side: THREE.DoubleSide, toneMapped: true, fog: false }))
     mesh.frustumCulled = false; mesh.renderOrder = 10
     scene.add(mesh); setWinShade(id, GONE)
-    focus = { id, mesh, curved, t: 0, dir: 1 }
+    focus = { id, mesh, curved, t: 0, dir: 1, aspect: fw / fh }
     scroller.style.overflowY = 'hidden'
     const s = sets[w.card]
     panel.querySelector('b').textContent = s.name
@@ -573,8 +585,8 @@ export async function start(root, { onExit } = {}) {
     f.t = clamp(f.t + f.dir * dt / 0.95, 0, 1)
     const e = ease(f.t)
     const d = 5.2, vh = 2 * d * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), vw = vh * camera.aspect
-    let H = vh * 0.6, W = H * CARD_ASPECT
-    if (W > vw * 0.9) { W = vw * 0.9; H = W / CARD_ASPECT }
+    let H = vh * (f.aspect > 1 ? 0.5 : 0.6), W = H * f.aspect
+    if (W > vw * 0.9) { W = vw * 0.9; H = W / f.aspect }
     const pos = f.mesh.geometry.attributes.position, uv = f.mesh.geometry.attributes.uv
     for (let i = 0; i < pos.count; i++) {
       const u = uv.getX(i), vv = uv.getY(i)
