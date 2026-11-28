@@ -2,7 +2,7 @@
 // windows line a dark well (two rows per ring), narrowing and turning faster with depth;
 // each window shows one card scan. All scans share one texture atlas and each ring is a
 // single merged mesh. Click a window to pull the card off the wall and unroll it. At the bottom a lone figure in Prussian-blue light watches
-// whichever screen you look at while one big screen cranks through the sets like a
+// whichever card you look at while one big screen cranks through the cards like a
 // zoetrope. The finale lifts the camera until the well is a ring of light.
 //
 // Loaded at runtime by components/well-intro.js (no bundler; three comes from esm.sh).
