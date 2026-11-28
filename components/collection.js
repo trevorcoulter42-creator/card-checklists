@@ -22,19 +22,18 @@ import {
 } from './collection-ui'
 import { CollCtx, useColl, useCollectionActions, AllCards, DetailPanel, EditForm, SoldDialog, PickContainer, PhotoEditHost, Menu, DropDock } from './collection-cards'
 import { Settings } from './collection-settings'
+import { Room, Examine } from './collection-room'
+import { Stats } from './collection-stats'
+import { Upload, useUploader, UploadPill } from './collection-upload'
+import { ScanAssist } from './scan-assist'
 export { useMyCollection, hasDetails }
 // screens still to come are null (left out of the sidebar)
-const Room = null, Upload = null, ScanAssist = null, Examine = () => null
-function Stats({ stats, items, indexBySlug, profile, setProfile, filterCards, goTab, openChecklist }) {
-  const ctx = useColl()
-  return <Overview stats={stats} items={items} store={ctx.store} indexBySlug={indexBySlug} profile={profile} setProfile={setProfile} uid={ctx.uid} say={ctx.say} goTab={goTab} onFilter={filterCards} onOpenChecklist={openChecklist} />
-}
 
 
 // ---------------- main view ----------------
 // Sidebar sections. Room, Stats, Upload and Scan Assist come from the collection-*.js screens.
 const TABS = [['room', 'Room'], ['cards', 'All Cards'], ['stats', 'Stats'], ['sets', 'Sets'], ['wantlist', 'Wantlist'], ['upload', 'Upload cards'], ['scan', 'Scan Assist'], ['import', 'Import / Export'], ['settings', 'Settings']]
-const SCREENS = { get room() { return Room }, get stats() { return Stats }, get upload() { return Upload }, get scan() { return ScanAssist }, get settings() { return Settings } }
+const SCREENS = { get room() { return Room }, get stats() { return Stats }, get upload() { return Upload }, get scan() { return ScanAssist }, get settings() { return Settings } }   // getters: screens are defined further down
 const OLD_TAB = { overview: 'stats' }
 
 export function CollectionView({ account, store, indexSets, onOpenAuth, onOpenSet, onWantsChanged }) {
@@ -52,7 +51,9 @@ export function CollectionView({ account, store, indexSets, onOpenAuth, onOpenSe
   const items = store.items
   const uid = session?.user?.id
   const stats = useMemo(() => collectionStats(items || [], indexBySlug, brandOf), [items, indexBySlug])
-  const actions = useCollectionActions({ store, uid, say, indexBySlug, indexSets })
+  const actions0 = useCollectionActions({ store, uid, say, indexBySlug, indexSets })
+  const uploader = useUploader({ store, uid, say, indexSets })
+  const actions = { ...actions0, uploader, uploadFiles: uploader.uploadFiles }
   const setQuery = (q, p) => { setQueryState(q); if (p !== undefined) setPreset(p); if (tab !== 'cards') setTab('cards') }
   const filterCards = (p) => { setQueryState(''); setPreset(p); setTab('cards') }
   // Ctrl+K / ⌘K: search your collection
@@ -126,7 +127,7 @@ export function CollectionView({ account, store, indexSets, onOpenAuth, onOpenSe
           ) : (() => { const S = screens[tab]; return <S stats={stats} items={items} indexBySlug={indexBySlug} indexSets={indexSets} filterCards={filterCards} goTab={setTab} openChecklist={setActiveSlug} profile={profile} setProfile={setProfile} extra={{ ShowOwnedToggle, setCompletion, Progress, Bars, Tile }} /> })()}
         </div>
       </div>
-      <DetailPanel /><EditForm /><SoldDialog /><PickContainer /><PhotoEditHost /><Examine /><Menu /><DropDock />
+      <UploadPill up={uploader} goTab={setTab} /><DetailPanel /><EditForm /><SoldDialog /><PickContainer /><PhotoEditHost /><Examine /><Menu /><DropDock />
     </section>
     </CollCtx.Provider>
   )
@@ -172,106 +173,6 @@ function ShowOwnedToggle({ profile, setProfile, uid, say }) {
             : 'Off — your collection is private. Turn on to show “Owned by @' + profile.username + '” on the cards you’ve checked off, so other collectors can see who has what.'}
         </span>
       </label>
-    </div>
-  )
-}
-
-// ---------------- Overview ----------------
-function Overview({ stats, items, store, indexBySlug, profile, setProfile, uid, say, goTab, onFilter, onOpenChecklist }) {
-  const empty = items.length === 0
-  const completion = useMemo(() => setCompletion(items, indexBySlug).filter(s => s.total).sort((a, b) => b.pct - a.pct || b.have - a.have).slice(0, 6), [items, indexBySlug])
-  if (empty) return (
-    <div style={{ display: 'grid', gap: 14, gridTemplateColumns: 'repeat(auto-fit, minmax(min(260px, 100%), 1fr))' }}>
-      {[
-        ['Already on TCDB?', 'Bring your whole collection over — every card, quantity, price, wantlist and trade list. Takes about a minute.', 'Import from TCDB', () => goTab('import')],
-        ['Have a spreadsheet?', 'Upload a CSV from Excel, Google Sheets, COMC, CollX, Ludex or anywhere else. We match each row to our checklists.', 'Import a CSV', () => goTab('import')],
-        ['Starting fresh?', 'Open any set, hit “Track in My Collection” and check cards off. Add grading, prices and photos as you go.', 'Browse sets', () => goTab('sets')],
-      ].map(([h, p, b, go]) => (
-        <div key={h} style={{ ...card, padding: 22 }}>
-          <h3 style={{ ...title(18), margin: 0, color: '#fff' }}>{h}</h3>
-          <p style={{ color: '#A1A1AA', fontSize: 14, lineHeight: 1.6, margin: '8px 0 16px' }}>{p}</p>
-          <button style={btnAccent} onClick={go}>{b}</button>
-        </div>
-      ))}
-    </div>
-  )
-  const statusRows = [...stats.statuses.entries()].sort((a, b) => b[1] - a[1])
-  return (
-    <div style={{ display: 'grid', gap: 14 }}>
-      {stats.unmatched > 0 && <Notice>{plural(stats.unmatched, 'imported card')} {stats.unmatched === 1 ? 'isn’t' : 'aren’t'} matched to a checklist yet (Card HQ doesn’t have those sets or parallels yet). They’re saved and will match as sets are added. <button style={{ ...btnSmall, marginLeft: 6 }} onClick={() => onFilter({ unmatched: true })}>See them</button></Notice>}
-      <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
-        <Tile label="Cards" value={stats.cards.toLocaleString()} sub={plural(stats.entries, 'entry')} />
-        <Tile label="Sets" value={stats.sets.size.toLocaleString()} sub={plural(stats.players.size, 'player')} />
-        <Tile label="Value" value={stats.valued ? fmtMoney(stats.value) : '—'} sub={stats.valued ? plural(stats.valued, 'card') + ' valued' : 'add values to cards'} />
-        <Tile label="Paid" value={stats.paid ? fmtMoney(stats.paid) : '—'} sub={stats.valued && stats.paid ? (stats.value >= stats.paid ? '+' : '−') + fmtMoney(Math.abs(stats.value - stats.paid)) + ' vs paid' : ''} />
-        <Tile label="Graded" value={stats.graded.toLocaleString()} sub={stats.graders.size ? stats.top(stats.graders, 3).map(([g, n]) => g + ' ' + n).join(' · ') : ''} />
-        <Tile label="For trade / sale" value={((stats.statuses.get('trade') || 0) + (stats.statuses.get('sale') || 0)).toLocaleString()} sub="your own labels" />
-      </div>
-      <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(min(300px, 100%), 1fr))' }}>
-        <Bars heading="Top players" rows={stats.top(stats.players, 8)} onPick={(p) => onFilter({ player: p })} />
-        <Bars heading="Top sets" rows={stats.top(stats.sets, 8)} fmt={(s) => indexBySlug.get(s)?.name || items.find(i => i.set_slug === s)?.set_name || s} onPick={onOpenChecklist} />
-        <Bars heading="By sport" rows={stats.top(stats.sports, 8)} />
-        <Bars heading="By brand" rows={stats.top(stats.brands, 8)} />
-        <Bars heading="By season" rows={[...stats.years.entries()].sort((a, b) => b[0] - a[0]).slice(0, 10)} />
-        <Bars heading="Status" rows={statusRows} fmt={(s) => STATUS_LABEL[s] || s} onPick={(s) => onFilter({ status: s })} />
-      </div>
-      {completion.length > 0 && (
-        <div style={{ ...card, padding: '16px 18px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 10 }}>
-            <p style={{ ...eyebrow, color: '#8A93A8', margin: 0 }}>Closest to complete</p>
-            <button style={btnSmall} onClick={() => goTab('sets')}>All sets</button>
-          </div>
-          <div style={{ display: 'grid', gap: 10, gridTemplateColumns: 'repeat(auto-fill, minmax(min(280px, 100%), 1fr))' }}>
-            {completion.map(s => (
-              <button key={s.slug} onClick={() => onOpenChecklist(s.slug)} style={{ background: 'none', border: '1px solid #232A3E', borderRadius: 10, padding: '10px 12px', textAlign: 'left', cursor: 'pointer', fontFamily: 'inherit' }}>
-                <span style={{ display: 'block', color: '#EDEDEF', fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name}</span>
-                <span style={{ display: 'block', ...muted, fontSize: 12, margin: '2px 0 6px' }}>{s.baseTotal ? `base ${s.baseHave}/${s.baseTotal} · ` : ''}{s.have}/{s.total} · {Math.floor(s.pct)}%</span>
-                <Progress have={s.baseTotal ? s.baseHave : s.have} total={s.baseTotal || s.total} />
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-      <Collections store={store} uid={uid} say={say} items={items} onFilter={onFilter} profile={profile} setProfile={setProfile} />
-    </div>
-  )
-}
-
-function Collections({ store, uid, say, items, onFilter, profile, setProfile }) {
-  const [name, setName] = useState('')
-  const [renaming, setRenaming] = useState(null)
-  const counts = useMemo(() => { const m = new Map(); for (const it of items) m.set(it.collection_id || 0, (m.get(it.collection_id || 0) || 0) + (it.qty || 1)); return m }, [items])
-  return (
-    <div style={{ ...card, padding: '16px 18px' }}>
-      <p style={{ ...eyebrow, color: '#8A93A8', margin: '0 0 10px' }}>Collections</p>
-      <div style={{ display: 'grid', gap: 8 }}>
-        {store.collections.map(c => (
-          <div key={c.id} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            {renaming === c.id ? (
-              <form style={{ display: 'flex', gap: 6, flex: 1 }} onSubmit={async (e) => { e.preventDefault(); const v = e.target.elements.n.value; const { error } = await renameCollection(c.id, v); if (error) say('Couldn’t rename — ' + error.message, 'error'); setRenaming(null); store.reloadCollections() }}>
-                <input name="n" aria-label="Collection name" defaultValue={c.name} maxLength={60} style={{ ...input, padding: '6px 10px' }} autoFocus />
-                <button style={btnSmall}>Save</button>
-              </form>
-            ) : (
-              <button onClick={() => onFilter({ collection: String(c.id) })} style={{ flex: '1 1 220px', minWidth: 0, background: 'none', border: 'none', color: '#EDEDEF', fontSize: 14, fontWeight: 600, textAlign: 'left', cursor: 'pointer', fontFamily: 'inherit', padding: 0 }}>
-                {c.name} <span style={{ ...muted, fontWeight: 400 }}>· {plural(counts.get(c.id) || 0, 'card')}</span>
-              </button>
-            )}
-            <button style={btnSmall} onClick={() => setRenaming(c.id)}>Rename</button>
-            <button style={{ ...btnSmall, color: '#f87171' }} onClick={async () => { if (!window.confirm(`Delete “${c.name}”? Its cards stay in your collection, unfiled.`)) return; const { error } = await deleteCollection(c.id); if (error) say(error.message, 'error'); await store.reloadCollections(); store.reloadItems() }}>Delete</button>
-          </div>
-        ))}
-        {counts.get(0) > 0 && <button onClick={() => onFilter({ collection: 'none' })} style={{ background: 'none', border: 'none', color: '#A1A1AA', fontSize: 14, textAlign: 'left', cursor: 'pointer', fontFamily: 'inherit', padding: 0 }}>Unfiled <span style={muted}>· {plural(counts.get(0), 'card')}</span></button>}
-      </div>
-      <form style={{ display: 'flex', gap: 8, marginTop: 12 }} onSubmit={async (e) => {
-        e.preventDefault(); if (!name.trim()) return
-        const { error } = await createCollection(uid, name)
-        if (error) say(/duplicate|unique/i.test(error.message) ? 'You already have a collection with that name.' : 'Couldn’t create — ' + error.message, 'error')
-        else { setName(''); store.reloadCollections() }
-      }}>
-        <input aria-label="New collection name" placeholder="New collection, e.g. Patrick Kane PC" maxLength={60} value={name} onChange={(e) => setName(e.target.value)} style={{ ...input, padding: '8px 12px' }} />
-        <button style={btnGhost}>Add</button>
-      </form>
     </div>
   )
 }
@@ -562,7 +463,10 @@ function csvRows(rows, map, fileName) {
       label: [setName, g(r, 'section'), g(r, 'card_n') && '#' + g(r, 'card_n').replace(/^#/, ''), g(r, 'player')].filter(Boolean).join(' '),
       qty: Math.max(1, Math.min(9999, parseInt(g(r, 'qty'), 10) || 1)), status: /trade/.test(st) ? 'trade' : /sale|sell/.test(st) ? 'sale' : 'have',
       collection: g(r, 'collection').trim().slice(0, 60) || null, price_paid: money(g(r, 'price_paid')), value: money(g(r, 'value')),
-      condition: g(r, 'condition').slice(0, 20) || null, grader: g(r, 'grader').slice(0, 20) || null, grade: g(r, 'grade').slice(0, 10) || null, cert_no: g(r, 'cert_no').slice(0, 40) || null,
+      // Card Ladder and others write the slab in Condition: "PSA 10", "BGS 9.5"
+      ...(() => { const c = g(r, 'condition').trim(), m = /^(PSA|BGS|SGC|CGC|TAG|CSG|HGA|Beckett)\s+([\d.]+|Auth(?:entic)?)$/i.exec(c)
+        return m && !g(r, 'grader') ? { condition: null, grader: m[1].toUpperCase() === 'BECKETT' ? 'BGS' : m[1].toUpperCase(), grade: m[2].slice(0, 10) } : { condition: /^raw$/i.test(c) ? null : c.slice(0, 20) || null, grader: g(r, 'grader').slice(0, 20) || null, grade: g(r, 'grade').slice(0, 10) || null } })(),
+      cert_no: g(r, 'cert_no').slice(0, 40) || null,
       serial_no: g(r, 'serial_no').slice(0, 20) || null, autographed: yesNo(g(r, 'autographed')), acquired_on: isoDate(g(r, 'acquired_on')),
       tags: g(r, 'tags').split(/[;,]/).map(t => t.trim()).filter(Boolean).slice(0, 20), notes: g(r, 'notes').slice(0, 2000) || null,
     }
@@ -746,7 +650,7 @@ function ImportTab({ store, uid, indexSets, say, onWantsChanged, goTab }) {
 
       <div style={{ ...card, padding: '18px 20px' }}>
         <h3 style={{ ...title(18), margin: 0, color: '#fff' }}>Import a spreadsheet (CSV)</h3>
-        <p style={{ color: '#A1A1AA', fontSize: 14, lineHeight: 1.6, margin: '8px 0 12px' }}>From Excel, Google Sheets (File → Download → CSV), COMC, CollX, Ludex, Beckett or your own list. You pick which column is which; we match each row to our checklists.</p>
+        <p style={{ color: '#A1A1AA', fontSize: 14, lineHeight: 1.6, margin: '8px 0 12px' }}>From Excel, Google Sheets (File → Download → CSV), Card Ladder, Panoply, COMC, CollX, Ludex, Beckett or your own list. You pick which column is which; we match each row to our checklists.</p>
         <input ref={fileRef} type="file" accept=".csv,.tsv,.txt,text/csv" style={{ display: 'none' }} onChange={async (e) => {
           const f = e.target.files?.[0]; e.target.value = ''; if (!f) return
           if (f.size > 20 * 1024 * 1024) { say('That file is over 20 MB — split it into smaller files.', 'error'); return }
