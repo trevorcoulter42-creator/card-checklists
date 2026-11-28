@@ -362,10 +362,9 @@ export async function start(root, { onExit } = {}) {
   imgs.forEach(x => {
     const A = x.crop.sw / x.crop.sh, L = CARD_L * (x.crop.slab ? SLAB_K : 1)
     let w = A < 1 ? L * A : L, h = A < 1 ? L : L / A
-    if (x.list) {
-      const k = Math.min(BACK_K, ROW_H / h, ROW_H / w)
-      x.back = { w: w * k, h: h * k }
-      w = x.back.w / BACK_K; h = x.back.h / BACK_K
+    if (x.list) {   // shrink the card if needed so its checklist shows above, below and either side
+      const s = Math.min(1, ROW_H / BACK_K / h); w *= s; h *= s
+      x.back = { w: Math.max(w * 2.3, h * 1.05), h: h * BACK_K }
     }
     x.size = { w, h }
   })
