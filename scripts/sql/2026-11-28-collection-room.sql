@@ -135,6 +135,7 @@ create table if not exists public.cardhq_display_copies (
   unique (item_id, collection_id)
 );
 create index if not exists cardhq_display_copies_user on public.cardhq_display_copies (user_id);
+create index if not exists cardhq_display_copies_coll on public.cardhq_display_copies (collection_id);
 alter table public.cardhq_display_copies enable row level security;
 drop policy if exists cardhq_display_copies_all on public.cardhq_display_copies;
 create policy cardhq_display_copies_all on public.cardhq_display_copies for all to authenticated
