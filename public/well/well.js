@@ -12,6 +12,7 @@ import { RenderPass } from 'https://esm.sh/three@0.170.0/examples/jsm/postproces
 import { UnrealBloomPass } from 'https://esm.sh/three@0.170.0/examples/jsm/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'https://esm.sh/three@0.170.0/examples/jsm/postprocessing/ShaderPass.js'
 import { OutputPass } from 'https://esm.sh/three@0.170.0/examples/jsm/postprocessing/OutputPass.js'
+import { GLTFLoader } from 'https://esm.sh/three@0.170.0/examples/jsm/loaders/GLTFLoader.js'
 
 const INK = '#050404'
 const BONE = '#f2ede4'
@@ -331,19 +332,27 @@ export async function start(root, { onExit } = {}) {
   scene.add(new THREE.HemisphereLight(0x1a2a40, 0x050404, 0.35))
   const rim = new THREE.PointLight(0xf2ede4, 22, 14, 2); rim.position.set(0, BOTTOM + 2.8, -4.2); scene.add(rim)
 
-  const figure = new THREE.Group()
-  {
-    const mat = new THREE.MeshStandardMaterial({ color: 0x0d0f14, roughness: 0.55, metalness: 0.1 })
-    const add = (geo, x, y, z, rz = 0, sx = 1, sz = 1) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.z = rz; m.scale.set(sx, 1, sz); figure.add(m); return m }
-    add(new THREE.CapsuleGeometry(0.11, 0.78, 4, 10), -0.12, 0.5, 0)
-    add(new THREE.CapsuleGeometry(0.11, 0.78, 4, 10), 0.12, 0.5, 0)
-    add(new THREE.CapsuleGeometry(0.23, 0.5, 4, 14), 0, 1.22, 0, 0, 1.15, 0.72)
-    add(new THREE.CapsuleGeometry(0.07, 0.62, 4, 8), -0.34, 1.13, 0, 0.08)
-    add(new THREE.CapsuleGeometry(0.07, 0.62, 4, 8), 0.34, 1.13, 0, -0.08)
-    add(new THREE.CylinderGeometry(0.06, 0.07, 0.1, 8), 0, 1.58, 0)
-    add(new THREE.SphereGeometry(0.135, 20, 16), 0, 1.72, 0.01)
-    figure.scale.setScalar(1.55); figure.position.y = BOTTOM
-  }
+  // The figure: a rigged human (Soldier.glb from the three.js examples, a Mixamo character)
+  // playing its idle loop. The outer group's +Z is "forward" for the watch-the-screen yaw below.
+  const figure = new THREE.Group(); figure.position.y = BOTTOM
+  let mixer = null
+  new GLTFLoader().load('/well/soldier.glb', gltf => {
+    if (disposed) return
+    const model = gltf.scene
+    model.rotation.y = Math.PI // the soldier faces -Z; turn it to face the group's +Z
+    model.traverse(o => {
+      if (!o.isMesh) return
+      o.frustumCulled = false // skinned bounds don't follow the animation
+      const m = o.material
+      if (m) { m.color && m.color.multiplyScalar(0.55); m.roughness = 0.6; m.metalness = 0.15 } // a dark figure in the blue pool
+    })
+    const box = new THREE.Box3().setFromObject(model)
+    model.scale.setScalar(2.85 / Math.max(0.01, box.max.y - box.min.y)) // same height as the old figure
+    figure.add(model)
+    mixer = new THREE.AnimationMixer(model)
+    const idle = gltf.animations.find(a => /idle/i.test(a.name)) || gltf.animations[0]
+    if (idle) mixer.clipAction(idle).play()
+  }, undefined, err => console.warn('[well] figure unavailable', err))
   scene.add(figure)
 
   const zMat = new THREE.ShaderMaterial({
@@ -550,6 +559,7 @@ export async function start(root, { onExit } = {}) {
     const want = Math.atan2(watchPos.x - figure.position.x, watchPos.z - figure.position.z)
     let dY = want - figYaw; dY = Math.atan2(Math.sin(dY), Math.cos(dY))
     figYaw += dY * (1 - Math.pow(0.08, dt)); figure.rotation.y = figYaw
+    if (mixer) mixer.update(dt)
 
     updateFocus(dt)
 
