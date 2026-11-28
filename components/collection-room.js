@@ -2,7 +2,7 @@
 // My Collection → Room: a canvas of containers (Folder, Binder, Storage Box, Vault, Display Case,
 // Showcase, Sorting Pile) you can drag anywhere, plus each container's own view and Examine.
 // Containers are cardhq_collections rows (kind, x, y, color, locked, page, settings).
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ACCENT, ACCENT_TEXT, title, eyebrow, buttonText } from '../lib/theme'
 import { card, btnAccent, btnGhost, btnSmall, input, label, muted, plural, Modal, Toggle, urlParam, setUrlParam } from './collection-ui'
@@ -131,7 +131,8 @@ export function Room({ goTab }) {
   }
   // dragging containers (pointer); a click without movement opens it, Shift-click selects
   const startDrag = (e, c) => {
-    if (e.button !== 0) return
+    if (e.button !== 0 || e.target.closest?.('button')) return
+    if (!wide) { const up = (ev) => { window.removeEventListener('pointerup', up); if (ev.shiftKey) setSel(s => { const n = new Set(s); n.has(c.id) ? n.delete(c.id) : n.add(c.id); return n }); else setOpen(c.id) }; window.addEventListener('pointerup', up); return }
     const ids = sel.has(c.id) ? [...sel] : [c.id]
     const start = { x: e.clientX, y: e.clientY }, orig = Object.fromEntries(ids.map(id => { const k = ctx.containers.findIndex(x => x.id === id); return [id, spot(ctx.containers[k], conts.findIndex(x => x.id === id))] }))
     let moved = false
@@ -181,7 +182,7 @@ export function Room({ goTab }) {
   const tiles = conts.map((c, i) => ({ c, at: spot(c, i) }))
   const height = Math.max(520, ...tiles.map(t => t.at.y + TILE_H + 60))
   const uPos = p.unsortedPos?.[curPage] || { x: 20, y: 20 }
-  const Tile_ = ({ c, at, unsorted }) => {
+  const Tile_ = ({ c, at, unsorted }) => {  // called as a function (not <Tile_/>) so a re-render doesn't remount it mid-drag
     const id = unsorted ? null : c.id
     const n = counts.get(unsorted ? 'u' : c.id) || 0
     const selected = !unsorted && sel.has(c.id)
@@ -191,13 +192,15 @@ export function Room({ goTab }) {
         onClick={unsorted ? () => setOpen('unsorted') : undefined}
         onKeyDown={(e) => { if (e.key === 'Enter') setOpen(unsorted ? 'unsorted' : c.id) }}
         onContextMenu={(e) => { if (unsorted) { e.preventDefault(); return } ctx.openMenu(e, containerMenu(c, sel.has(c.id) && sel.size > 1 ? [...sel] : [c.id])) }}
-        {...dropProps(id)}
+        {...dropProps(id)} className="hq-ctile"
         style={{
           position: wide ? 'absolute' : 'relative', left: wide ? at.x : undefined, top: wide ? at.y : undefined, width: wide ? TILE_W : '100%',
           padding: '10px 8px 8px', borderRadius: 14, boxSizing: 'border-box', cursor: 'pointer', touchAction: 'none', userSelect: 'none', textAlign: 'center',
           background: over === (id ?? 'u') ? '#3B6EF533' : selected ? '#1A1F31' : 'transparent', outline: selected ? '2px solid ' + ACCENT_TEXT : over === (id ?? 'u') ? '2px dashed ' + ACCENT_TEXT : 'none',
           transition: pos[c?.id] ? 'none' : 'left .2s, top .2s',
         }}>
+        {!unsorted && <button aria-label={'Options for ' + c.name} className="hq-ctile-more" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); ctx.openMenu(e, containerMenu(c, sel.has(c.id) && sel.size > 1 ? [...sel] : [c.id])) }}
+          style={{ position: 'absolute', top: 4, right: 4, width: 28, height: 28, borderRadius: 8, border: 'none', background: '#000b', color: '#fff', cursor: 'pointer', fontSize: 16, zIndex: 2 }}>⋯</button>}
         <div style={{ display: 'flex', justifyContent: 'center', filter: 'drop-shadow(0 8px 14px #0008)' }}><KindArt kind={unsorted ? 'pile' : c.kind || 'folder'} color={unsorted ? '#334155' : colorOf(c)} size={wide ? 104 : 88} /></div>
         <div style={{ color: '#EDEDEF', fontSize: 13, fontWeight: 700, marginTop: 6, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{!unsorted && c.locked ? '🔒 ' : ''}{unsorted ? 'Unsorted' : c.name}</div>
         <div style={{ ...muted, fontSize: 11 }}>{unsorted ? 'new cards land here' : KINDS[c.kind || 'folder'].name} · {n.toLocaleString()}</div>
@@ -235,12 +238,12 @@ export function Room({ goTab }) {
           <button style={btnSmall} onClick={() => setSel(new Set())}>Clear</button>
         </div>
       )}
-      <div ref={canvas} onContextMenu={roomMenu} onClick={(e) => { if (e.target === canvas.current) setSel(new Set()) }}
+      <div ref={canvas} data-room-canvas="" onContextMenu={roomMenu} onClick={(e) => { if (e.target === canvas.current) setSel(new Set()) }}
         onDragOver={(e) => { if (e.target === canvas.current) e.preventDefault() }} onDrop={(e) => { if (e.target === canvas.current) dropOn(e, null) }}
         style={wide ? { position: 'relative', height, borderRadius: 16, border: '1px solid #232A3E', background: 'radial-gradient(ellipse at 50% 0%, #1b2140 0%, #0d1120 60%), #0d1120', backgroundImage: 'radial-gradient(ellipse at 50% 0%, #1b214099 0%, transparent 65%), linear-gradient(#ffffff07 1px, transparent 1px), linear-gradient(90deg, #ffffff07 1px, transparent 1px)', backgroundSize: 'auto, 40px 40px, 40px 40px', overflow: 'hidden' }
           : { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: 8 }}>
-        {curPage === pages[0].id && <Tile_ unsorted at={uPos} />}
-        {tiles.map(({ c, at }) => <Tile_ key={c.id} c={c} at={at} />)}
+        {curPage === pages[0].id && Tile_({ unsorted: true, at: uPos })}
+        {tiles.map(({ c, at }) => <Fragment key={c.id}>{Tile_({ c, at })}</Fragment>)}
         {!conts.length && wide && <div style={{ position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%, -50%)', textAlign: 'center', pointerEvents: 'none' }}>
           <p style={{ color: '#A1A1AA', fontSize: 14, margin: '0 0 6px' }}>An empty room. Add a binder, a box or a display case.</p>
           <p style={{ ...muted, fontSize: 12, margin: 0 }}>+ New, or right-click anywhere here.</p>
@@ -417,7 +420,7 @@ function PileView({ entries, examine }) {
 // hover / focus card details (Vault, Showcase)
 function Plaque({ it }) {
   return (
-    <span className="hq-plaque" style={{ position: 'absolute', left: '50%', bottom: '100%', transform: 'translate(-50%, -8px)', background: '#0B0E17f2', border: '1px solid #2E3D6B', borderRadius: 8, padding: '6px 9px', width: 190, zIndex: 20, pointerEvents: 'none', textAlign: 'left' }}>
+    <span className="hq-plaque" style={{ position: 'absolute', left: '50%', top: '100%', transform: 'translate(-50%, 8px)', background: '#0B0E17f2', border: '1px solid #2E3D6B', borderRadius: 8, padding: '6px 9px', width: 190, zIndex: 20, pointerEvents: 'none', textAlign: 'left' }}>
       <span style={{ display: 'block', color: '#fff', fontSize: 12, fontWeight: 700 }}>{nameOf(it)}</span>
       <span style={{ display: 'block', color: '#8A93A8', fontSize: 11 }}>{subOf(it)}</span>
       {it.value != null && <span style={{ display: 'block', color: ACCENT_TEXT, fontSize: 12, fontWeight: 700, marginTop: 2 }}><Money v={it.value} cur={it.currency} /></span>}
@@ -454,7 +457,7 @@ function VaultView({ entries, examine }) {
         <span style={muted}>{pg + 1} / {pages}</span>
         <button aria-label="Next shelf" style={btnSmall} disabled={pg >= pages - 1} onClick={() => setPg(p => p + 1)}>›</button>
       </div>}
-      <style>{'.hq-plaque{opacity:0;transition:opacity .15s}.hq-vaultcard:hover .hq-plaque,.hq-vaultcard:focus .hq-plaque,.hq-showcard:hover .hq-plaque,.hq-showcard:focus .hq-plaque{opacity:1}.hq-vaultcard:hover,.hq-vaultcard:focus{transform:translateY(-6px)}'}</style>
+      <style>{'.hq-vaultcard:hover,.hq-vaultcard:focus{transform:translateY(-6px);z-index:5}'}</style>
     </div>
   )
 }
@@ -487,7 +490,7 @@ function ShowcaseView({ entries, examine }) {
   return (
     <div style={{ position: 'relative', borderRadius: 14, padding: '40px 20px 30px', background: 'linear-gradient(#0a0c13, #161a26)', overflow: 'hidden' }}>
       <div aria-hidden="true" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', background: Array.from({ length: 5 }, (_, i) => `radial-gradient(ellipse 14% 70% at ${10 + i * 20}% 0%, #fde68a1c, transparent 70%)`).join(',') }} />
-      <div style={{ position: 'relative', display: 'grid', gridTemplateColumns: `repeat(auto-fill, minmax(${W}px, 1fr))`, gap: wide ? 34 : 18, justifyItems: 'center' }}>
+      <div style={{ position: 'relative', display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: wide ? 34 : 18, paddingBottom: 40 }}>
         {entries.map((e, i) => (
           <div key={e.key} {...h(e, i)} className="hq-showcard" style={{ position: 'relative', width: W, height: W * 1.4, cursor: 'pointer', transition: 'transform .2s, box-shadow .2s', boxShadow: '0 14px 20px #000c' }}>
             {e.copy && <CopyMark />}<Face it={e.it} w={W} maxSide={W * 4} /><Plaque it={e.it} />
@@ -495,7 +498,7 @@ function ShowcaseView({ entries, examine }) {
           </div>
         ))}
       </div>
-      <style>{'.hq-showcard:hover,.hq-showcard:focus{transform:scale(1.7);z-index:10;box-shadow:0 30px 50px #000}'}</style>
+      <style>{'.hq-showcard:hover,.hq-showcard:focus{transform:scale(1.7);z-index:10;box-shadow:0 30px 50px #000}.hq-showcard:hover .hq-plaque,.hq-showcard:focus .hq-plaque{transform:translate(-50%, 8px) scale(.6);transform-origin:top center}'}</style>
     </div>
   )
 }
@@ -561,19 +564,19 @@ function BinderView({ c, entries, examine, patch }) {
     await setPos(mine, p)
   }
   const pocketMenu = (ev, p) => ctx.openMenu(ev, [{ label: 'Pocket colour', sub: [...COLORS, null].map(col => ({ label: col || 'None', onClick: () => patch([c.id], { settings: { ...s, pocketColor: { ...(s.pocketColor || {}), [p]: col } } }) })) }])
-  const Page = ({ n }) => {
+  const Page = (n) => {
     if (n === 0) return <Cover c={c} />
     if (n > pageCount) return <div style={{ flex: 1 }} />
     const start = (n - 1) * per
     const pageBg = s.pageImage?.[n] ? `center / cover url(${s.pageImage[n]})` : s.pageColor?.[n] || s.pageColor?.all || '#e8e8ec'
     return (
       <div style={{ flex: 1, minWidth: 0, background: pageBg, borderRadius: 6, padding: wide ? 14 : 8, boxShadow: 'inset 0 0 0 1px #0002', position: 'relative' }}>
-        <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, 1fr)`, gap: wide ? 10 : 6 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gap: wide ? 10 : 6 }}>
           {Array.from({ length: per }, (_, k) => {
             const p = start + k, e = slots.get(p)
             return (
               <div key={p} onDragOver={(ev) => { ev.preventDefault(); ev.stopPropagation() }} onDrop={(ev) => dropInPocket(ev, p)} onContextMenu={e ? undefined : (ev) => pocketMenu(ev, p)}
-                style={{ position: 'relative', aspectRatio: per === 6 ? '3.5 / 3.2' : '2.5 / 3.6', borderRadius: 4, background: s.pocketColor?.[p] || '#ffffff55', boxShadow: 'inset 0 0 0 1px #00000022', padding: 4, display: 'flex', flexDirection: 'column' }}>
+                style={{ position: 'relative', minWidth: 0, overflow: 'hidden', aspectRatio: per === 6 ? '3.5 / 3.2' : '2.5 / 3.6', borderRadius: 4, background: s.pocketColor?.[p] || '#ffffff55', boxShadow: 'inset 0 0 0 1px #00000022', padding: 4, display: 'flex', flexDirection: 'column' }}>
                 {e && <Pocket e={e} i={entries.indexOf(e)} list={list} examine={examine} plate={s.nameplates !== false ? plateText(e.it, s.plateFields || ['player', 'year', 'set']) : ''} onPocketMenu={(ev) => pocketMenu(ev, p)} />}
                 <span aria-hidden="true" style={{ position: 'absolute', inset: 0, borderRadius: 4, background: 'linear-gradient(125deg, #ffffff40 0%, #ffffff10 22%, transparent 23%, transparent 70%, #ffffff18 100%)', pointerEvents: 'none' }} />
               </div>
@@ -588,10 +591,11 @@ function BinderView({ c, entries, examine, patch }) {
   const right = wide ? (sp === 0 ? 0 : sp * 2) : sp
   return (
     <div>
-      <div style={{ position: 'relative', display: 'flex', gap: 0, padding: wide ? 18 : 10, borderRadius: 14, background: 'linear-gradient(#2b2440, #1b1730)', perspective: 1600 }}>
-        <div style={{ flex: 1, display: 'flex', opacity: left == null ? 0 : 1 }}>{left != null && <Page n={left} />}</div>
+      <div style={{ position: 'relative', display: 'flex', gap: 0, padding: wide ? 18 : 10, borderRadius: 14, background: 'linear-gradient(#2b2440, #1b1730)', perspective: 1600, maxWidth: per === 1 ? 640 : per === 4 ? 860 : 980, margin: '0 auto' }}>
+        <div style={{ flex: '1 1 0', minWidth: 0, display: 'flex', opacity: left == null ? 0 : 1 }}>{left != null && Page(left)}</div>
         {wide && <div style={{ width: 18, background: 'linear-gradient(90deg, #0006, #0000 40%, #0000 60%, #0006)', margin: '0 2px' }} />}
-        <div className={flip ? 'hq-flip-' + flip : ''} style={{ flex: 1, display: 'flex', transformOrigin: flip === 'prev' ? 'right center' : 'left center' }}><Page n={right} /></div>
+        <div className={flip ? 'hq-flip-' + flip : ''} style={{ flex: '1 1 0', minWidth: 0, display: 'flex', transformOrigin: flip === 'prev' ? 'right center' : 'left center' }}
+>{Page(right)}</div>
         <style>{'@keyframes hqFlipN{from{transform:rotateY(70deg);opacity:.4}to{transform:rotateY(0)}}@keyframes hqFlipP{from{transform:rotateY(-70deg);opacity:.4}to{transform:rotateY(0)}}.hq-flip-next{animation:hqFlipN .4s ease-out}.hq-flip-prev{animation:hqFlipP .4s ease-out}'}</style>
       </div>
       <div style={{ display: 'flex', justifyContent: 'center', gap: 10, alignItems: 'center', marginTop: 12 }}>

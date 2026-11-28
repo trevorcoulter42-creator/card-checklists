@@ -217,7 +217,7 @@ function ReviewRow({ it, list }) {
       <div style={{ minWidth: 0 }}>
         {s ? <>
           <p style={{ margin: 0, color: '#fff', fontWeight: 700, fontSize: 14 }}>{f.player || 'Unknown player'} <span style={{ ...muted, fontWeight: 400 }}>{s.link ? '· matched to a Card HQ checklist' : s.conf === 'low' ? '· not sure' : ''}</span></p>
-          <p style={{ ...muted, margin: '2px 0 8px' }}>{[f.year, f.set_name, f.section, f.parallel, f.card_n && '#' + f.card_n, f.serial_no, f.grader && f.grader + ' ' + (f.grade || ''), (f.attrs || []).join(', ')].filter(Boolean).join(' · ') || 'Nothing readable'}</p>
+          <p style={{ ...muted, margin: '2px 0 8px' }}>{[f.year && !String(f.set_name || '').startsWith(f.year) ? f.year : '', f.set_name, f.section, f.parallel, f.card_n && '#' + f.card_n, f.serial_no, f.grader && f.grader + ' ' + (f.grade || ''), (f.attrs || []).join(', ')].filter(Boolean).join(' · ') || 'Nothing readable'}</p>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             <button style={{ ...btnAccent, padding: '6px 12px', fontSize: 13 }} onClick={() => ctx.patchItem(it.id, { ...applySuggestion(it, s), ai_suggest: null, is_new: false })}>Accept</button>
             <button style={btnSmall} onClick={async () => { await ctx.patchItem(it.id, { ...applySuggestion(it, s) }); ctx.setEditing(it.id) }}>Edit</button>

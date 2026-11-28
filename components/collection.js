@@ -137,6 +137,8 @@ const COLL_CSS = `
 .hq-coll-side{position:sticky;top:76px}
 .hq-coll-nav{display:flex;flex-direction:column;gap:2px}
 .hq-ctile-more{opacity:0;transition:opacity .15s}
+.hq-plaque{opacity:0;transition:opacity .15s}
+.hq-vaultcard:hover .hq-plaque,.hq-vaultcard:focus .hq-plaque,.hq-showcard:hover .hq-plaque,.hq-showcard:focus .hq-plaque{opacity:1}
 .hq-ctile:hover .hq-ctile-more,.hq-ctile:focus-within .hq-ctile-more{opacity:1}
 @media (hover:none){.hq-ctile-more{opacity:1}}
 @media (max-width:860px){

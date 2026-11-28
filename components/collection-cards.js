@@ -269,7 +269,7 @@ export function Menu() {
   const W = 240, H = Math.min(440, list.length * 36 + 16)
   const x = Math.max(8, Math.min(m.x, window.innerWidth - W - 8)), y = Math.max(8, Math.min(m.y, window.innerHeight - H - 8))
   return createPortal(
-    <div ref={ref} role="menu" onContextMenu={(e) => e.preventDefault()} style={{ position: 'fixed', left: x, top: y, width: W, maxHeight: 440, overflowY: 'auto', zIndex: 200, background: '#151A2C', border: '1px solid #2E3D6B', borderRadius: 10, padding: 6, boxShadow: '0 14px 40px #000a' }}>
+    <div ref={ref} role="menu" onContextMenu={(e) => e.preventDefault()} style={{ position: 'fixed', left: x, top: y, width: W, boxSizing: 'border-box', maxHeight: 440, overflowY: 'auto', zIndex: 200, background: '#151A2C', border: '1px solid #2E3D6B', borderRadius: 10, padding: 6, boxShadow: '0 14px 40px #000a' }}>
       {stack.length > 0 && <button role="menuitem" onClick={() => setStack(s => s.slice(0, -1))} style={menuBtn}>‹ Back</button>}
       {list.map((it, i) => it.divider ? <div key={i} style={{ height: 1, background: '#232A3E', margin: '4px 0' }} /> : (
         <button key={i} role="menuitem" disabled={it.disabled} onClick={() => { if (it.sub) setStack(s => [...s, it.sub]); else { ctx.setMenu(null); it.onClick?.() } }}
@@ -918,12 +918,12 @@ export function DropDock() {
   if (!ctx.dragging) return null
   const targets = [{ id: null, name: 'Unsorted' }, ...ctx.containers]
   return createPortal(
-    <div style={{ position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 120, padding: 10, background: '#0B0E17ee', borderTop: '1px solid #2E3D6B', display: 'flex', gap: 8, overflowX: 'auto' }}>
-      <span style={{ ...muted, alignSelf: 'center', whiteSpace: 'nowrap' }}>Drop on:</span>
+    <div style={{ position: 'fixed', left: '50%', transform: 'translateX(-50%)', bottom: 10, zIndex: 120, padding: 8, maxWidth: 'calc(100vw - 20px)', boxSizing: 'border-box', background: '#0B0E17e6', border: '1px solid #2E3D6B', borderRadius: 12, display: 'flex', gap: 6, overflowX: 'auto', boxShadow: '0 10px 30px #000a' }}>
+      <span style={{ ...muted, alignSelf: 'center', whiteSpace: 'nowrap', padding: '0 4px' }}>Move to:</span>
       {targets.map(c => (
         <div key={String(c.id)} onDragOver={(e) => { e.preventDefault(); setOver(c.id) }} onDragLeave={() => setOver(o => o === c.id ? undefined : o)}
           onDrop={(e) => { e.preventDefault(); setOver(null); const d = readDrag(e); ctx.setDragging(null); if (d) ctx.moveTo(d.ids, c.id) }}
-          style={{ ...btnGhost, whiteSpace: 'nowrap', color: '#EDEDEF', background: over === c.id ? ACCENT : '#121626', borderColor: over === c.id ? ACCENT : '#232A3E' }}>{c.name}</div>
+          style={{ ...btnSmall, padding: '7px 12px', whiteSpace: 'nowrap', color: '#EDEDEF', background: over === c.id ? ACCENT : '#121626', borderColor: over === c.id ? ACCENT : '#232A3E' }}>{c.name}</div>
       ))}
     </div>, document.body)
 }
