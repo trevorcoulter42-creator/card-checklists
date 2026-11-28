@@ -332,15 +332,16 @@ export async function start(root, { onExit } = {}) {
   scene.add(new THREE.HemisphereLight(0x1a2a40, 0x050404, 0.35))
   const rim = new THREE.PointLight(0xf2ede4, 22, 14, 2); rim.position.set(0, BOTTOM + 2.8, -4.2); scene.add(rim)
 
-  // The figure: a rigged human silhouette (Mixamo's X Bot, from the three.js examples)
-  // playing its idle loop, painted solid dark so it reads as a shadowed person in the blue
-  // pool. The outer group's +Z is "forward" for the watch-the-screen yaw below.
-  const figure = new THREE.Group(); figure.position.y = BOTTOM
-  let mixer = null
+  // The figure: Remy (Mixamo), painted solid dark so he reads as a shadowed person in the
+  // blue pool. He's hidden until the camera reaches the bottom, then drops into the well
+  // (Mixamo "Hard Landing", pinned in place) and rolls into "Breathing Idle".
+  // figure.glb = Remy + both clips, textures stripped, quantized. +Z is "forward" for the yaw below.
+  const figure = new THREE.Group(); figure.position.y = BOTTOM; figure.visible = false
+  let mixer = null, landAct = null, idleAct = null, landed = false
   const figMat = new THREE.MeshStandardMaterial({ color: 0x0d0f14, roughness: 0.55, metalness: 0.1 })
   new GLTFLoader().load('/well/figure.glb', gltf => {
     if (disposed) return
-    const model = gltf.scene // X Bot already faces +Z
+    const model = gltf.scene
     model.traverse(o => {
       if (!o.isMesh) return
       o.frustumCulled = false // skinned bounds don't follow the animation
@@ -350,9 +351,12 @@ export async function start(root, { onExit } = {}) {
     model.scale.setScalar(2.85 / Math.max(0.01, box.max.y - box.min.y)) // same height as the old figure
     figure.add(model)
     mixer = new THREE.AnimationMixer(model)
-    const idle = gltf.animations.find(a => /idle/i.test(a.name)) || gltf.animations[0]
-    if (idle) mixer.clipAction(idle).play()
+    const clip = n => gltf.animations.find(a => a.name === n)
+    idleAct = mixer.clipAction(clip('idle'))
+    landAct = mixer.clipAction(clip('land')); landAct.setLoop(THREE.LoopOnce, 1); landAct.clampWhenFinished = true
+    mixer.addEventListener('finished', e => { if (e.action === landAct) { idleAct.reset().play(); landAct.crossFadeTo(idleAct, 0.6, false) } })
   }, undefined, err => console.warn('[well] figure unavailable', err))
+  const dropIn = () => { if (landed || !mixer) return; landed = true; figure.visible = true; landAct.reset().play() }
   scene.add(figure)
 
   const zMat = new THREE.ShaderMaterial({
@@ -559,6 +563,7 @@ export async function start(root, { onExit } = {}) {
     const want = Math.atan2(watchPos.x - figure.position.x, watchPos.z - figure.position.z)
     let dY = want - figYaw; dY = Math.atan2(Math.sin(dY), Math.cos(dY))
     figYaw += dY * (1 - Math.pow(0.08, dt)); figure.rotation.y = figYaw
+    if (p > 0.77) dropIn()
     if (mixer) mixer.update(dt)
 
     updateFocus(dt)
