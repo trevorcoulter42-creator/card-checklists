@@ -316,9 +316,9 @@ export async function start(root, { onExit } = {}) {
   const $ = s => root.querySelector(s)
   const scroller = $('.hw-scroll'), gate = $('.hw-gate'), hint = $('.hw-hint'), panel = $('.hw-panel'), zname = $('.hw-zname')
   // Phones: native scrolling inside the 3D layer is janky (URL bar resizes, momentum), so the descent
-  // plays by itself after Enter (AUTO_DUR seconds); tap a card to open it. Desktop scrolls.
+  // plays by itself after Enter (AUTO_DUR seconds, a quick drop); tap a card to open it. Desktop scrolls.
   const autoplay = matchMedia('(pointer: coarse)').matches || innerWidth < 700
-  const AUTO_DUR = 32
+  const AUTO_DUR = 7   // quick drop, like the reference
   let autoT = -1
   if (autoplay) {
     scroller.style.overflowY = 'hidden'; scroller.style.touchAction = 'none'
@@ -367,9 +367,16 @@ export async function start(root, { onExit } = {}) {
   const sets = imgs.map(x => ({ name: deck.by + ' · No. ' + x.n, post: x.card.post }))
 
   // One atlas holds every pane. Each cell has a dark gutter so mipmaps don't bleed neighbours.
-  const CELL_W = lowMem ? 224 : 352, CELL_H = Math.round(CELL_W / PANE_ASPECT), PAD = 4
-  const SLOT_W = CELL_W + PAD * 2, SLOT_H = CELL_H + PAD * 2
-  const ACOLS = Math.ceil(Math.sqrt(imgs.length * SLOT_H / SLOT_W)), AROWS = Math.ceil(imgs.length / ACOLS)
+  // Panes fill a big share of a phone screen up close, so cells are sharp (512–704 px wide),
+  // shrunk only if the atlas would pass a safe texture size (4096 phones, 8192 desktop).
+  const PAD = 4, TEX_MAX = lowMem ? 4096 : 8192
+  let CELL_W = lowMem ? 512 : 704, CELL_H, SLOT_W, SLOT_H, ACOLS, AROWS
+  for (;;) {
+    CELL_H = Math.round(CELL_W / PANE_ASPECT); SLOT_W = CELL_W + PAD * 2; SLOT_H = CELL_H + PAD * 2
+    ACOLS = Math.ceil(Math.sqrt(imgs.length * SLOT_H / SLOT_W)); AROWS = Math.ceil(imgs.length / ACOLS)
+    if ((ACOLS * SLOT_W <= TEX_MAX && AROWS * SLOT_H <= TEX_MAX) || CELL_W <= 256) break
+    CELL_W -= 32
+  }
   const atlasCv = document.createElement('canvas'); atlasCv.width = ACOLS * SLOT_W; atlasCv.height = AROWS * SLOT_H
   {
     const g = atlasCv.getContext('2d'); g.fillStyle = INK; g.fillRect(0, 0, atlasCv.width, atlasCv.height)
@@ -396,7 +403,7 @@ export async function start(root, { onExit } = {}) {
   // renderer
   const mobile = innerWidth < 700
   const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' })
-  renderer.setPixelRatio(Math.min(devicePixelRatio, mobile ? 1.25 : 1.75))
+  renderer.setPixelRatio(Math.min(devicePixelRatio, mobile ? 2 : 1.75))
   renderer.setSize(innerWidth, innerHeight)
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.95
   root.insertBefore(renderer.domElement, root.firstChild)
@@ -570,7 +577,7 @@ export async function start(root, { onExit } = {}) {
         c /= 12.0;
         c *= smoothstep(1.05, 0.3, length(d*vec2(1.0,1.15))*1.25);
         float n = rnd(floor(vUv*uRes) + fract(uTime*7.0)*97.0);
-        c += (n-0.5)*0.055;
+        c += (n-0.5)*0.03;
         gl_FragColor = vec4(c, 1.0);
       }`,
   })
