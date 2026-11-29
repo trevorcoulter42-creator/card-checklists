@@ -1,11 +1,9 @@
-// CardHQ — "The Well" intro. A scroll-driven Three.js scene: rings of card-shaped windows
-// line a dark well (two rows per ring). Each window is the shape of its card: vertical,
-// horizontal (upright), graded slabs and big cards at their real scale. Some cards sit in
-// front of their own checklist (public/well/checklists.json), scrolling behind them. Rings
-// don't spin: each one holds, then slides exactly one window along and settles, alternating
-// direction, and the window you're facing steps forward. All scans share one texture atlas
-// and each ring is a single merged mesh. Click a card to pull it off the wall and unroll it.
-// At the bottom a lone figure in Prussian-blue light watches
+// CardHQ — "The Well" intro. A scroll-driven Three.js scene: rings of wide landscape panes
+// line a dark well (two rows per ring), each pane framing one card scan upright over a
+// blurred copy of itself. Rings don't spin: each one holds, then slides exactly one pane
+// along and settles, alternating direction, and the pane you're facing steps forward.
+// All scans share one texture atlas and each ring is a single merged mesh. Click a pane to
+// pull the card off the wall and unroll it. At the bottom a lone figure in Prussian-blue light watches
 // whichever card you look at while one big screen cranks through the cards like a
 // zoetrope. The finale lifts the camera until the well is a ring of light.
 //
@@ -23,12 +21,10 @@ const BONE = '#f2ede4'
 const PRUSSIAN = 0x1f5f94   // Prussian blue (#003153), lifted so it reads as light
 const LEVELS = 6, SPACING = 6.5
 const CARD_ASPECT = 5 / 7           // width / height of a trading card (2.5" x 3.5")
-const CARD_L = 2.0                  // long side of a raw card's window, world units
-const SLAB_K = 1.38                 // a graded slab's long side vs a raw card's
-const BACK_K = 1.32                 // a checklist window vs the card in front of it
-const ROW_H = 2.8                   // tallest window a row holds
-const WIN_GAP = 0.3                 // minimum gap between windows, world units
-const WIN_SEGS = 6                  // columns per window (curvature)
+const PANE_ASPECT = 1.6             // width / height of a wall pane (landscape, like the reference)
+const PANE_W = 4.4                  // target pane width, world units; each ring fits as many as its radius allows
+const WIN_GAP = 0.22                // gap between panes, world units
+const WIN_SEGS = 6                  // columns per pane (curvature)
 const ROWS = 2
 const STEP_HOLD = 2.2, STEP_MOVE = 0.9       // pane step: seconds resting, seconds sliding one pane over
 const POP = 0.9                     // how far the faced pane steps toward the centre
@@ -205,14 +201,28 @@ function cardCrop(img) {
   const kx = img.width / S, ky = img.height / S
   let bx = x0 * kx, by = y0 * ky, bw = (x1 - x0 + 1) * kx, bh = (y1 - y0 + 1) * ky
   const rot = bw > bh * 1.1, A = rot ? 1 / CARD_ASPECT : CARD_ASPECT
-  // A graded slab is much longer than a card (about 3:5): keep the whole slab, flag it
-  // so its window is drawn at slab scale.
-  const long = Math.max(bw, bh) / Math.min(bw, bh)
-  if (long > 1.55 && long < 1.95) return { sx: bx, sy: by, sw: bw, sh: bh, rot, slab: true }
-  // otherwise centre-crop the lit box to card shape (5:7, or 7:5 for landscape)
+  // centre-crop the lit box to card shape (5:7, or 7:5 for landscape)
   let sw = bw, sh = bh
   if (sw / sh > A) sw = sh * A; else sh = sw / A
-  return { sx: bx + (bw - sw) / 2, sy: by + (bh - sh) / 2, sw, sh, rot, slab: false }
+  return { sx: bx + (bw - sw) / 2, sy: by + (bh - sh) / 2, sw, sh, rot }
+}
+
+// A wall pane: the scan shrunk to a few pixels and stretched back over the pane (a cheap blur
+// that works in every browser), dimmed, with the card upright and sharp in the middle.
+// Returns the card's share of the pane ({ fu, fv }) so a click can lift just the card.
+const tinyCv = document.createElement('canvas'); tinyCv.width = 24; tinyCv.height = 15
+function drawPane(g, img, crop, x, y, w, h) {
+  const t = tinyCv.getContext('2d')
+  t.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, tinyCv.width, tinyCv.height)
+  g.save(); g.fillStyle = INK; g.fillRect(x, y, w, h)
+  g.imageSmoothingEnabled = true; g.globalAlpha = 0.38
+  g.drawImage(tinyCv, 0, 0, tinyCv.width, tinyCv.height, x, y, w, h)
+  g.restore()
+  const A = crop.sw / crop.sh
+  let ch = h * 0.86, cw = ch * A
+  if (cw > w * 0.9) { cw = w * 0.9; ch = cw / A }
+  drawCropped(g, img, crop, x + (w - cw) / 2, y + (h - ch) / 2, cw, ch, Math.min(cw, ch) * 0.035)
+  return { fu: cw / w, fv: ch / h }
 }
 
 // Draw a cropped card into (x, y, w, h) with slightly rounded corners on the well's ink.
@@ -305,6 +315,15 @@ export async function start(root, { onExit } = {}) {
     </div>`
   const $ = s => root.querySelector(s)
   const scroller = $('.hw-scroll'), gate = $('.hw-gate'), hint = $('.hw-hint'), panel = $('.hw-panel'), zname = $('.hw-zname')
+  // Phones: native scrolling inside the 3D layer is janky (URL bar resizes, momentum), so the descent
+  // plays by itself after Enter (AUTO_DUR seconds); tap a card to open it. Desktop scrolls.
+  const autoplay = matchMedia('(pointer: coarse)').matches || innerWidth < 700
+  const AUTO_DUR = 32
+  let autoT = -1
+  if (autoplay) {
+    scroller.style.overflowY = 'hidden'; scroller.style.touchAction = 'none'
+    hint.firstChild.textContent = 'Tap a card to open it'
+  }
   const chEls = [...root.querySelectorAll('.hw-ch')]
 
   let audio = null, muted = true, disposed = false, ready = false
@@ -318,7 +337,7 @@ export async function start(root, { onExit } = {}) {
     }, 800)
   }
   root.querySelectorAll('[data-skip]').forEach(b => b.addEventListener('click', exit))
-  $('[data-replay]').addEventListener('click', () => scroller.scrollTo({ top: 0, behavior: 'smooth' }))
+  $('[data-replay]').addEventListener('click', () => { if (autoplay) autoT = 0; else scroller.scrollTo({ top: 0, behavior: 'smooth' }) })
   const soundBtn = $('[data-sound]')
   const setSound = on => {
     if (on && !audio) { try { audio = makeAudio() } catch { audio = null } }
@@ -330,6 +349,7 @@ export async function start(root, { onExit } = {}) {
     setSound(b.dataset.enter === 'sound')
     gate.style.opacity = '0'; gate.style.pointerEvents = 'none'
     setTimeout(() => gate.remove(), 1000)
+    if (autoplay) autoT = 0
   }))
 
   // data + textures
@@ -344,48 +364,23 @@ export async function start(root, { onExit } = {}) {
   const imgs = (await Promise.all(pick.map(c => loadImg('/well/cards/' + c.f)))).map((im, i) => im && { im, card: pick[i], n: deck.cards.indexOf(pick[i]) + 1 }).filter(Boolean)
   if (disposed) return
   imgs.forEach(x => { x.crop = cardCrop(x.im) })
-  // Checklists for some cards (public/well/checklists.json, keyed by scan file): the card's own
-  // set, its player's sections first. Each becomes one tall page texture that scrolls behind it.
-  const lists = await fetch('/well/checklists.json').then(r => r.ok ? r.json() : {}).catch(() => ({}))
-  if (disposed) return
-  imgs.forEach(x => {
-    const l = lists[x.card.f]; if (!l) return
-    x.list = l
-    const t = new THREE.CanvasTexture(drawPage(l))
-    t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.ClampToEdgeWrapping; t.wrapT = THREE.RepeatWrapping
-    x.page = t
-  })
-  const sets = imgs.map(x => ({ name: deck.by + ' · No. ' + x.n, post: x.card.post, from: x.list ? x.list.name : 'From the collection' }))
+  const sets = imgs.map(x => ({ name: deck.by + ' · No. ' + x.n, post: x.card.post }))
 
-  // Window size from the card's real shape: raw cards share a long side, slabs are bigger,
-  // horizontal cards lie horizontal. A checklist window is bigger than its card (capped to the row).
-  imgs.forEach(x => {
-    const A = x.crop.sw / x.crop.sh, L = CARD_L * (x.crop.slab ? SLAB_K : 1)
-    let w = A < 1 ? L * A : L, h = A < 1 ? L : L / A
-    if (x.list) {   // shrink the card if needed so its checklist shows above, below and either side
-      const s = Math.min(1, ROW_H / BACK_K / h); w *= s; h *= s
-      x.back = { w: Math.max(w * 2.3, h * 1.05), h: h * BACK_K }
-    }
-    x.size = { w, h }
-  })
-
-  // One atlas holds every card, each fitted upright in a square cell with a dark gutter so
-  // mipmaps don't bleed neighbours.
-  const CELL = lowMem ? 192 : 288, PAD = 4, SLOT = CELL + PAD * 2
-  const ACOLS = Math.ceil(Math.sqrt(imgs.length)), AROWS = Math.ceil(imgs.length / ACOLS)
-  const atlasCv = document.createElement('canvas'); atlasCv.width = ACOLS * SLOT; atlasCv.height = AROWS * SLOT
+  // One atlas holds every pane. Each cell has a dark gutter so mipmaps don't bleed neighbours.
+  const CELL_W = lowMem ? 224 : 352, CELL_H = Math.round(CELL_W / PANE_ASPECT), PAD = 4
+  const SLOT_W = CELL_W + PAD * 2, SLOT_H = CELL_H + PAD * 2
+  const ACOLS = Math.ceil(Math.sqrt(imgs.length * SLOT_H / SLOT_W)), AROWS = Math.ceil(imgs.length / ACOLS)
+  const atlasCv = document.createElement('canvas'); atlasCv.width = ACOLS * SLOT_W; atlasCv.height = AROWS * SLOT_H
   {
     const g = atlasCv.getContext('2d'); g.fillStyle = INK; g.fillRect(0, 0, atlasCv.width, atlasCv.height)
-    imgs.forEach((x, i) => {
-      const A = x.crop.sw / x.crop.sh, cw = A < 1 ? CELL * A : CELL, ch = A < 1 ? CELL : CELL / A
-      const cx = (i % ACOLS) * SLOT + PAD, cy = Math.floor(i / ACOLS) * SLOT + PAD
-      drawCropped(g, x.im, x.crop, cx, cy, cw, ch, Math.min(cw, ch) * 0.035)
-      x.uv = [cx / atlasCv.width, cy / atlasCv.height, (cx + cw) / atlasCv.width, (cy + ch) / atlasCv.height]
-    })
+    imgs.forEach((x, i) => { x.pane = drawPane(g, x.im, x.crop, (i % ACOLS) * SLOT_W + PAD, Math.floor(i / ACOLS) * SLOT_H + PAD, CELL_W, CELL_H) })
   }
   const atlas = new THREE.CanvasTexture(atlasCv)
   atlas.colorSpace = THREE.SRGBColorSpace; atlas.flipY = false
-  const cellUV = i => imgs[i].uv   // [u0, v0, u1, v1] with v down the canvas (flipY off)
+  const cellUV = i => {   // [u0, v0, u1, v1] with v down the canvas (flipY off)
+    const x = (i % ACOLS) * SLOT_W + PAD, y = Math.floor(i / ACOLS) * SLOT_H + PAD
+    return [x / atlasCv.width, y / atlasCv.height, (x + CELL_W) / atlasCv.width, (y + CELL_H) / atlasCv.height]
+  }
 
   // Zoetrope: two reusable canvases (A = showing, B = next), redrawn as the reel advances.
   const zCv = [0, 1].map(() => { const c = document.createElement('canvas'); c.width = lowMem ? 1024 : CARD_W; c.height = c.width / 2; return c })
@@ -394,14 +389,14 @@ export async function start(root, { onExit } = {}) {
   zDraw(0, 0); zDraw(1, 1 % imgs.length)
 
   // Unrolled card: one reusable canvas, redrawn at full resolution from the scan on each click.
-  // Its shape follows the card (vertical, horizontal or slab), long side 1008.
+  // Landscape cards unroll upright, so the canvas flips between 720x1008 and 1008x720.
   const focusCv = document.createElement('canvas'); focusCv.width = 720; focusCv.height = Math.round(720 / CARD_ASPECT)
   const focusTex = new THREE.CanvasTexture(focusCv); focusTex.colorSpace = THREE.SRGBColorSpace
 
   // renderer
   const mobile = innerWidth < 700
   const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' })
-  renderer.setPixelRatio(Math.min(devicePixelRatio, mobile ? 1.5 : 1.75))
+  renderer.setPixelRatio(Math.min(devicePixelRatio, mobile ? 1.25 : 1.75))
   renderer.setSize(innerWidth, innerHeight)
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.95
   root.insertBefore(renderer.domElement, root.firstChild)
@@ -427,35 +422,21 @@ export async function start(root, { onExit } = {}) {
   }
   const tv = new THREE.Vector3()
   for (let i = 0; i < LEVELS; i++) {
-    const r = 13 - i * 1.25, C = Math.PI * 2 * r
+    const r = 13 - i * 1.25
     const group = new THREE.Group(); group.position.y = -i * SPACING - 1
-    const pos = [], uvs = [], cols = [], idx = [], backs = new Map()   // backs: card → checklist window arrays
-    let stops = null
+    const count = Math.max(8, Math.ceil((Math.PI * 2 * r) / (PANE_W + WIN_GAP)))   // panes per row
+    const pitch = (Math.PI * 2 * r) / count
+    const ww = pitch - WIN_GAP, wh = ww / PANE_ASPECT
+    const angW = ww / r
+    // stepping: k panes moved so far, t = time into the current hold+slide (staggered per ring)
+    group.userData = { dir: i % 2 ? -1 : 1, r, base: wins.length, stepA: (Math.PI * 2) / count, k: 0, t: (i * 0.53) % (STEP_HOLD + STEP_MOVE) }
+    const pos = [], uvs = [], cols = [], idx = []
     for (let row = 0; row < ROWS; row++) {
-      const y = (row - (ROWS - 1) / 2) * (ROW_H + WIN_GAP)
-      // fill the row with cards until the next one won't fit, then share out the spare room
-      const picks = []; let used = 0
-      for (let k = 0; ; k++) {
-        const card = (k * 3 + row * 17 + i * 11) % imgs.length, x = imgs[card], ww = x.back ? x.back.w : x.size.w
-        if (picks.length && used + ww + WIN_GAP * (picks.length + 1) > C) break
-        picks.push(card); used += ww
-      }
-      const gap = (C - used) / picks.length
-      let edge = 0
-      const angles = picks.map(card => { const x = imgs[card], ww = x.back ? x.back.w : x.size.w, a = (edge + ww / 2) / r; edge += ww + gap; return a })
-      if (row === 0) stops = angles.map(a => a - angles[0])
-      picks.forEach((card, k) => {
-        const x = imgs[card], a = angles[k]
-        if (x.back) {   // checklist window just behind the card, scrolling its own page
-          const B = backs.get(card) || { pos: [], uvs: [], idx: [] }; backs.set(card, B)
-          const rb = r + 0.06, bw = { a, y, r: rb, angW: x.back.w / rb, h: x.back.h, pop: 0 }
-          const span = (x.back.h / x.back.w) * (PAGE_W / PAGE_H), start = hash('s' + i + row + k) * 0.6, b = B.pos.length / 3
-          for (let s = 0; s <= WIN_SEGS; s++) for (const v of [0, 1]) {
-            winPoint(bw, s / WIN_SEGS, v, tv); B.pos.push(tv.x, tv.y, tv.z); B.uvs.push(s / WIN_SEGS, 1 - span - start + v * span)
-          }
-          for (let s = 0; s < WIN_SEGS; s++) { const q = b + s * 2; B.idx.push(q, q + 2, q + 1, q + 1, q + 2, q + 3) }
-        }
-        const w = { ring: group, a, y, r, angW: x.size.w / r, h: x.size.h, card, v0: pos.length / 3, pop: 0 }
+      const y = (row - (ROWS - 1) / 2) * (wh + WIN_GAP)
+      for (let k = 0; k < count; k++) {
+        const card = (k * 3 + row * 17 + i * 11) % imgs.length
+        const w = { ring: group, a: (k / count) * Math.PI * 2, y, r, angW, h: wh, card, v0: 0, pop: 0 }
+        w.v0 = pos.length / 3
         const [u0, v0, u1, v1] = cellUV(card), b = pos.length / 3
         for (let s = 0; s <= WIN_SEGS; s++) {
           const u = s / WIN_SEGS
@@ -466,10 +447,8 @@ export async function start(root, { onExit } = {}) {
         }
         for (let s = 0; s < WIN_SEGS; s++) { const q = b + s * 2; idx.push(q, q + 2, q + 1, q + 1, q + 2, q + 3) }
         wins.push(w)
-      })
+      }
     }
-    // stepping: k windows moved so far (along row 0's own widths), t = time into the current hold+slide
-    group.userData = { dir: i % 2 ? -1 : 1, r, base: wins.length - pos.length / 3 / VPW, stops, k: 0, t: (i * 0.53) % (STEP_HOLD + STEP_MOVE) }
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
@@ -477,17 +456,8 @@ export async function start(root, { onExit } = {}) {
     geo.setIndex(idx); geo.computeBoundingSphere()
     const mesh = new THREE.Mesh(geo, ringMat); mesh.userData.ring = group
     group.add(mesh); group.userData.mesh = mesh
-    for (const [card, B] of backs) {
-      const x = imgs[card]
-      x.backMat = x.backMat || new THREE.MeshBasicMaterial({ map: x.page, side: THREE.DoubleSide, color: 0xc4c4c4 })
-      const bg = new THREE.BufferGeometry()
-      bg.setAttribute('position', new THREE.Float32BufferAttribute(B.pos, 3))
-      bg.setAttribute('uv', new THREE.Float32BufferAttribute(B.uvs, 2))
-      bg.setIndex(B.idx); bg.computeBoundingSphere()
-      group.add(new THREE.Mesh(bg, x.backMat))
-    }
-    const half = ROWS * (ROW_H + WIN_GAP) / 2
-    for (const yy of [half + 0.12, -half - 0.12]) {
+    const half = ROWS * (wh + WIN_GAP) / 2
+    for (const yy of [half + 0.25, -half - 0.25]) {
       const tor = new THREE.Mesh(new THREE.TorusGeometry(r, 0.018, 6, 160), bezelMat)
       tor.rotation.x = Math.PI / 2; tor.position.y = yy; group.add(tor)
     }
@@ -611,7 +581,17 @@ export async function start(root, { onExit } = {}) {
   const ray = new THREE.Raycaster()
   let hovered = null, focus = null
   scroller.addEventListener('pointermove', e => { pointer.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1) })
-  scroller.addEventListener('click', () => { if (!focus && hovered != null) openScreen(hovered) })
+  scroller.addEventListener('pointerdown', e => { pointer.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1) })
+  scroller.addEventListener('click', () => {
+    if (focus) return
+    let id = hovered
+    if (autoplay) {   // touch: no hover, so pick the card under the tap now
+      ray.setFromCamera(pointer, camera)
+      const hit = ray.intersectObjects(ringMeshes, false)[0]
+      id = hit && hit.distance < 40 ? hit.object.userData.ring.userData.base + Math.floor(hit.faceIndex / (WIN_SEGS * 2)) : null
+    }
+    if (id != null) openScreen(id)
+  })
   const onKey = e => { if (e.key === 'Escape' && focus) closeScreen() }
   addEventListener('keydown', onKey)
   $('[data-close]').addEventListener('click', () => closeScreen())
@@ -619,16 +599,19 @@ export async function start(root, { onExit } = {}) {
   // click: pull a card off the wall and unroll it flat toward you
   const FX = 12, FY = 8   // focus mesh segments
   const focusGeoTpl = new THREE.PlaneGeometry(1, 1, FX, FY)   // uv 0..1; positions rewritten every frame
+  // A turned landscape card sits in its slot rotated: card point (u, v) is slot point (v, 1 - u),
+  // so it straightens up as it flies out.
+  // The card sits upright in the middle of its pane, so it lifts off from that patch.
   function curvedInto(id, geo, out) {
-    const w = wins[id], uv = geo.attributes.uv; w.ring.updateMatrixWorld()
+    const w = wins[id], uv = geo.attributes.uv, { fu, fv } = imgs[w.card].pane; w.ring.updateMatrixWorld()
     for (let i = 0; i < uv.count; i++) {
-      const u = uv.getX(i), v = uv.getY(i)
+      const u = 0.5 + (uv.getX(i) - 0.5) * fu, v = 0.5 + (uv.getY(i) - 0.5) * fv
       winPoint(w, u, v, tv).applyMatrix4(w.ring.matrixWorld); out.set([tv.x, tv.y, tv.z], i * 3)
     }
   }
   function openScreen(id) {
     const w = wins[id], x = imgs[w.card]
-    const A = x.crop.sw / x.crop.sh, fw = Math.round(A < 1 ? 1008 * A : 1008), fh = Math.round(A < 1 ? 1008 : 1008 / A)
+    const fw = x.crop.rot ? 1008 : 720, fh = x.crop.rot ? 720 : 1008
     if (focusCv.width !== fw) { focusCv.width = fw; focusCv.height = fh; focusTex.dispose() }   // new size: re-allocate on the GPU
     { const g = focusCv.getContext('2d'); g.fillStyle = INK; g.fillRect(0, 0, focusCv.width, focusCv.height)
       drawCropped(g, x.im, x.crop, 0, 0, focusCv.width, focusCv.height, Math.min(fw, fh) * 0.03); focusTex.needsUpdate = true }
@@ -641,7 +624,7 @@ export async function start(root, { onExit } = {}) {
     scroller.style.overflowY = 'hidden'
     const s = sets[w.card]
     panel.querySelector('b').textContent = s.name
-    panel.querySelector('span').textContent = s.from
+    panel.querySelector('span').textContent = 'From the collection'
     const open = panel.querySelector('[data-open]'); open.href = s.post; open.target = '_blank'; open.rel = 'noreferrer'
     if (audio && !muted) { audio.clack(0.4, 0.7); audio.whoosh(true) }
   }
@@ -672,7 +655,7 @@ export async function start(root, { onExit } = {}) {
     if (f.dir > 0 && f.t > 0.85) panel.classList.add('on')
     if (f.dir < 0 && f.t === 0) {
       scene.remove(f.mesh); f.mesh.geometry.dispose(); f.mesh.material.dispose()
-      setWinShade(f.id, f.id === hovered ? HOVER : BASE); focus = null; scroller.style.overflowY = 'auto'
+      setWinShade(f.id, f.id === hovered ? HOVER : BASE); focus = null; scroller.style.overflowY = autoplay ? 'hidden' : 'auto'
     }
   }
 
@@ -704,9 +687,15 @@ export async function start(root, { onExit } = {}) {
   const watchPos = new THREE.Vector3(), fwd = new THREE.Vector3(), sp = new THREE.Vector3()
   function tick(now) {
     raf = requestAnimationFrame(tick)
-    const dt = Math.min(0.05, (now - last) / 1000); last = now; time += dt; frame++
-    const max = scroller.scrollHeight - scroller.clientHeight
-    pTarget = max > 0 ? scroller.scrollTop / max : 0
+    const realDt = Math.min(0.5, (now - last) / 1000)   // wall clock, so slow phones still finish on time
+    const dt = Math.min(0.05, realDt); last = now; time += dt; frame++
+    if (autoplay) {
+      if (autoT >= 0 && !focus) autoT += realDt
+      pTarget = autoT < 0 ? 0 : clamp(autoT / AUTO_DUR, 0, 1)
+    } else {
+      const max = scroller.scrollHeight - scroller.clientHeight
+      pTarget = max > 0 ? scroller.scrollTop / max : 0
+    }
     const prev = p
     p = lerp(p, pTarget, 1 - Math.pow(0.0025, dt))
     const raw = Math.abs(p - prev) / Math.max(dt, 1e-3)
@@ -722,13 +711,7 @@ export async function start(root, { onExit } = {}) {
         u.t -= STEP_HOLD + STEP_MOVE; u.k++
         if (audio && !muted) audio.clack(0.07, 0.55)
       }
-      const n = u.stops.length, at = k => Math.floor(k / n) * Math.PI * 2 + u.stops[k % n]   // k-th window's offset from the first
-      g.rotation.y = u.dir * lerp(at(u.k), at(u.k + 1), ease(clamp((u.t - STEP_HOLD) / STEP_MOVE, 0, 1)))
-    }
-    // checklists scroll down their pages behind the cards (faster while you scroll)
-    for (const x of imgs) if (x.page) {
-      x.page.offset.y -= 0.012 * (1 + vel * 6) * dt * (focus ? 0.1 : 1)
-      if (x.page.offset.y < -1) x.page.offset.y += 1
+      g.rotation.y = u.dir * (u.k + ease(clamp((u.t - STEP_HOLD) / STEP_MOVE, 0, 1))) * u.stepA
     }
     // the faced pane eases forward, the one before it eases back
     for (const id of popping) {
@@ -803,7 +786,11 @@ export async function start(root, { onExit } = {}) {
   raf = requestAnimationFrame(tick)
   ready = true
 
+  let lastW = innerWidth, lastH = innerHeight
   const onResize = () => {
+    // phones fire resize as the URL bar shows/hides; ignore those small height-only changes
+    if (autoplay && innerWidth === lastW && Math.abs(innerHeight - lastH) < 160) return
+    lastW = innerWidth; lastH = innerHeight
     camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix()
     renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight)
     lens.uniforms.uRes.value.set(innerWidth, innerHeight)
@@ -815,7 +802,7 @@ export async function start(root, { onExit } = {}) {
     removeEventListener('resize', onResize); removeEventListener('keydown', onKey)
     audio && audio.close()
     scene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { o.material.map && o.material.map.dispose(); o.material.dispose() } })
-    ;[atlas, focusTex, ...zTex, ...imgs.filter(x => x.page).map(x => x.page)].forEach(t => t.dispose()); focusGeoTpl.dispose()
+    ;[atlas, focusTex, ...zTex].forEach(t => t.dispose()); focusGeoTpl.dispose()
     composer.dispose && composer.dispose()
     renderer.dispose(); renderer.forceContextLoss()
     style.remove(); root.innerHTML = ''
