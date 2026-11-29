@@ -687,9 +687,10 @@ export async function start(root, { onExit } = {}) {
   const watchPos = new THREE.Vector3(), fwd = new THREE.Vector3(), sp = new THREE.Vector3()
   function tick(now) {
     raf = requestAnimationFrame(tick)
-    const dt = Math.min(0.05, (now - last) / 1000); last = now; time += dt; frame++
+    const realDt = Math.min(0.5, (now - last) / 1000)   // wall clock, so slow phones still finish on time
+    const dt = Math.min(0.05, realDt); last = now; time += dt; frame++
     if (autoplay) {
-      if (autoT >= 0 && !focus) autoT += dt
+      if (autoT >= 0 && !focus) autoT += realDt
       pTarget = autoT < 0 ? 0 : clamp(autoT / AUTO_DUR, 0, 1)
     } else {
       const max = scroller.scrollHeight - scroller.clientHeight
