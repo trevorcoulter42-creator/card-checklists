@@ -41,23 +41,23 @@
   for (const d of window.__imp) window.__have.add('sid:' + d.sid);
 
   // throttle: ~40 req/min max, backs off on 429/challenge. Don't loosen (TCDB allows ~42/min per IP).
+  // On a Cloudflare check: wait 5 min and retry, never drop the set. ~24 req/min.
+  window.__thr.floor = 2500; window.__thr.gap = 2500; window.__cfWait = 0;
   window.__go = async (u) => {
     const T = window.__thr;
-    for (let i = 1; i <= 10; i++) {
+    for (let i = 1; i <= 6; ) {
       const now = Date.now(); const slot = Math.max(now, T.next); T.next = slot + T.gap;
       if (slot > now) await sleep(slot - now);
       try {
         const r = await window.__of(u, { credentials: 'include' });
         if (r.status === 404 || /Error404/.test(r.url)) return null;
         const h = await r.text();
-        if (r.ok && !/<title>\s*Just a moment/i.test(h)) {
-          T.ok++; T.run++; T.gap = Math.max(T.floor, T.gap * 0.97);
-          return new DOMParser().parseFromString(h, 'text/html');
-        }
-        T.blk++; T.run = 0; window.__log.push(new Date().toISOString().slice(11, 16) + ' ch ' + r.status); if (window.__log.length > 50) window.__log.shift();
-        T.floor = Math.min(6000, T.floor * 1.15); T.gap = T.floor * 1.2;
-        T.next = Math.max(T.next, Date.now() + 30000 * Math.min(i, 4));
-      } catch (e) { window.__log.push('err'); await sleep(5000) }
+        const ch = /<title>\s*Just a moment/i.test(h);
+        if (r.ok && !ch) { T.ok++; window.__cfWait = 0; T.gap = Math.max(T.floor, T.gap * 0.97); return new DOMParser().parseFromString(h, 'text/html'); }
+        T.blk++; window.__log.push(new Date().toISOString().slice(11, 16) + ' ch ' + r.status); if (window.__log.length > 50) window.__log.shift();
+        if (ch || r.status === 403) { window.__cfWait = window.__cfWait || Date.now(); T.next = Date.now() + 300000; continue; }
+        i++; T.gap = Math.min(8000, T.gap * 1.5); T.next = Date.now() + 30000 * i;
+      } catch (e) { window.__log.push('err'); i++; await sleep(5000) }
     }
     window.__fail.push(u); return null;
   };
