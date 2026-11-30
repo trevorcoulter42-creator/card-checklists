@@ -3,7 +3,7 @@
 //   eval(await (await fetch("https://raw.githubusercontent.com/trevorcoulter42-creator/card-checklists/main/scripts/tcdb-auto.js?t="+Date.now())).text())
 // Optional seeds before injecting: window.__seedDeferred / __seedHeld (project doc seed.js).
 // Status (small, cheap to read): __autoStatus()
-// Export (run by the scheduled check-in): open a helper tab on https://www.tcdb.com/favicon.ico,
+// Saves itself every 6 h (__autoSave). Manual alternative (no Chrome setting needed): open a helper tab on https://www.tcdb.com/favicon.ico,
 //   run the listener below there, then __autoExport() here.
 //   Listener: const ch=new BroadcastChannel('cardhq-auto');ch.onmessage=e=>{if(!e.data||!e.data.blob)return;const a=document.createElement('a');a.href=URL.createObjectURL(e.data.blob);a.download=e.data.name;document.body.appendChild(a);a.click();ch.postMessage({ack:e.data.name})} The helper saves
 //   cardhq-tcdb-bu-NNN.json.gz to Downloads and acks; only then are the sets freed.
@@ -142,7 +142,7 @@
   // ---- cheap status + export ----
   window.__autoStatus = () => {
     const T = window.__thr, B = window.__bstat, pend = window.__imp.length - window.__expIdx;
-    return { gen: window.__gen, sport: B.sport, year: B.year, done: B.done, queue: window.__Q.length, scraped: window.__imp.length, unexported: pend, nextFile: window.__expN, ok: T.ok, blocked: T.blk, gapMs: Math.round(T.gap), lastLog: window.__log.slice(-3), fail: window.__fail.length };
+    return { gen: window.__gen, sport: B.sport, year: B.year, done: B.done, queue: window.__Q.length, scraped: window.__imp.length, unexported: pend, nextFile: window.__expN, saves: (window.__saves || []).slice(-2), ok: T.ok, blocked: T.blk, gapMs: Math.round(T.gap), lastLog: window.__log.slice(-3), fail: window.__fail.length };
   };
   window.__autoExport = async (maxSets = 4000) => {
     const end = Math.min(window.__imp.length, window.__expIdx + maxSets);
@@ -162,6 +162,24 @@
     window.__expIdx = end; window.__expN++;
     return { exported: recs.length, file: name, mb: +(blob.size / 1e6).toFixed(1), rawMb: +(json.length / 1e6).toFixed(1), more: window.__imp.length - window.__expIdx };
   };
+
+  // Self-save: every 6 h this tab downloads its own batch (needs Chrome's "automatic downloads" allowed
+  // for tcdb.com). The Downloads sweep moves it into the project folder; a scheduled cloud task pushes it.
+  window.__autoSave = async () => {
+    const end = window.__imp.length;
+    const recs = window.__imp.slice(window.__expIdx, end).filter(r => !r.err && r.sections);
+    if (!recs.length) return { saved: 0 };
+    const name = 'cardhq-tcdb-bu-' + String(window.__expN).padStart(3, '0') + '.json.gz';
+    const json = JSON.stringify(recs.concat(window.__held.map(d => ({ ...d, err: 'held' }))));
+    const blob = await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    for (let i = window.__expIdx; i < end; i++) { window.__imp[i].sections = null; window.__imp[i].exported = true }
+    window.__expIdx = end; window.__expN++;
+    (window.__saves = window.__saves || []).push({ at: new Date().toISOString(), name, sets: recs.length, mb: +(blob.size / 1e6).toFixed(1) });
+    return window.__saves.at(-1);
+  };
+  (async () => { while (window.__gen === g) { await sleep(6 * 3600e3); if (window.__gen === g) await window.__autoSave().catch(e => window.__log.push('save ' + e)) } })();
 
   window.__builder();
   window.__worker(g); window.__worker(g);
