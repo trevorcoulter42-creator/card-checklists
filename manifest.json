@@ -27,8 +27,8 @@
   },
   "Soccer": {
    "file": "index/soccer.json",
-   "sets": 4178,
-   "cards": 1260915
+   "sets": 4219,
+   "cards": 1276647
   },
   "Wrestling": {
    "file": "index/wrestling.json",
@@ -71,11 +71,11 @@
    "cards": 298210
   }
  },
- "sets": 24430,
- "cards": 8212437,
- "updated": "2026-12-02T20:49:46.324Z",
+ "sets": 24471,
+ "cards": 8228169,
+ "updated": "2026-12-02T22:22:07.427Z",
  "visible": {
   "file": "index/visible.json",
-  "sets": 24430
+  "sets": 24471
  }
 }
