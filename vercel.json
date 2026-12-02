@@ -1,6 +1,6 @@
 {
   "buildCommand": "npm run build",
-  "ignoreCommand": "[ \"$VERCEL_GIT_COMMIT_REF\" = \"main\" ] || exit 0; P=${VERCEL_GIT_PREVIOUS_SHA:-HEAD^}; git cat-file -e $P 2>/dev/null || exit 1; git diff --quiet \"$P\" HEAD -- . ':(exclude)scripts/data/tcdb-hole-jobs.json' ':(exclude)scripts/data/catalog-hole-hints.json' ':(exclude)*.md' ':(exclude)scripts/sql'",
+  "ignoreCommand": "bash scripts/vercel-ignore.sh",
   "git": {
     "deploymentEnabled": {
       "catalog": false
