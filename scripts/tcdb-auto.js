@@ -42,9 +42,12 @@
   window.__idbAll = () => new Promise(res => { const q = window.__idb.transaction('sets').objectStore('sets').getAll(); q.onsuccess = () => res(q.result) });
   for (const r of await window.__idbAll()) window.__have.add('sid:' + r.sid);
 
-  // throttle: ~40 req/min max, backs off on 429/challenge. Don't loosen (TCDB allows ~42/min per IP).
-  // On a Cloudflare check: wait 5 min and retry, never drop the set. ~24 req/min.
-  window.__thr.floor = 2500; window.__thr.gap = 2500; window.__cfWait = 0;
+  // throttle: backs off on 429/challenge. Don't loosen (TCDB allows ~42/min per IP).
+  // 2026-12-02: slowed to ~6 req/min (10 s gap) after Cloudflare checks at ~24/min; a 10 s test run
+  // had none. On a Cloudflare check: push to Trevor's phone (ntfy topic below), wait 5 min and retry, never drop the set.
+  window.__thr.floor = 10000; window.__thr.gap = 10000; window.__cfWait = 0;
+  window.__ntfyTopic = window.__ntfyTopic || 'cardhq-tcdb-trevor';
+  window.__notify = (msg) => { try { window.__of('https://ntfy.sh/' + window.__ntfyTopic, { method: 'POST', body: msg, headers: { Title: 'TCDB verify needed', Priority: 'high', Tags: 'warning' } }).catch(() => {}) } catch (e) {} };
   window.__go = async (u) => {
     const T = window.__thr;
     for (let i = 1; i <= 6; ) {
@@ -57,7 +60,7 @@
         const ch = /<title>\s*Just a moment/i.test(h);
         if (r.ok && !ch) { T.ok++; window.__cfWait = 0; T.gap = Math.max(T.floor, T.gap * 0.97); return new DOMParser().parseFromString(h, 'text/html'); }
         T.blk++; window.__log.push(new Date().toISOString().slice(11, 16) + ' ch ' + r.status); if (window.__log.length > 50) window.__log.shift();
-        if (ch || r.status === 403) { window.__cfWait = window.__cfWait || Date.now(); T.next = Date.now() + 300000; continue; }
+        if (ch || r.status === 403) { if (!window.__cfWait) window.__notify('Cloudflare check on the Mac mini. Open a new tcdb.com tab, tick the box; scraping resumes within 5 min.'); window.__cfWait = window.__cfWait || Date.now(); T.next = Date.now() + 300000; continue; }
         i++; T.gap = Math.min(8000, T.gap * 1.5); T.next = Date.now() + 30000 * i;
       } catch (e) { window.__log.push('err'); i++; await sleep(5000) }
     }
