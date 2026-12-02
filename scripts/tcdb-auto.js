@@ -128,7 +128,6 @@
           B.queued++; B.perSport[sp].queued++;
           window.__enq({ sid: m[1], path: m[2], name, year: y, sport: sp });
         }
-        // only advance the resume point once everything queued so far has been scraped
         window.__resumeAt = { sport: sp, year: y };
       }
     }
@@ -136,16 +135,25 @@
   };
 
   // persist the resume point when the queue has drained past it
-  setInterval(() => { if (window.__resumeAt && window.__Q.length === 0) try { localStorage.setItem('cardhq-builder', JSON.stringify(window.__resumeAt)) } catch (e) {} }, 30000);
+  // resume point = earliest set not yet finished (in flight or queued); else where the builder got to
+  window.__inflight = new Set();
+  setInterval(() => {
+    const ord = window.__order, pend = [...window.__inflight, ...window.__Q];
+    let at = window.__resumeAt;
+    for (const t of pend) if (!at || ord.indexOf(t.sport) < ord.indexOf(at.sport) || (t.sport === at.sport && +t.year < +at.year)) at = { sport: t.sport, year: +t.year };
+    if (at) try { localStorage.setItem('cardhq-builder', JSON.stringify(at)) } catch (e) {}
+  }, 30000);
   window.__worker = async (gen) => {
     while (window.__gen === gen) {
       const t = window.__Q.shift();
       if (!t) { if (window.__bstat.done) return; await sleep(5000); continue }
+      window.__inflight.add(t);
       try {
         const sections = await window.__scrapeSet(t);
         if (sections.length) { const rec = { sid: t.sid, name: t.name, year: t.year, sport: t.sport, sections }; await window.__idbPut({ ...rec, saved: null }); window.__imp.push({ sid: t.sid, name: t.name, sport: t.sport, n: sections.length }) }
         else window.__imp.push({ sid: t.sid, name: t.name, sport: t.sport, err: 'empty' });
       } catch (e) { window.__imp.push({ sid: t.sid, name: t.name, sport: t.sport, err: String(e).slice(0, 200) }) }
+      window.__inflight.delete(t);
     }
   };
 
