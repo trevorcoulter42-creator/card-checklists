@@ -3,10 +3,7 @@
 //   eval(await (await fetch("https://raw.githubusercontent.com/trevorcoulter42-creator/card-checklists/main/scripts/tcdb-auto.js?t="+Date.now())).text())
 // Optional seeds before injecting: window.__seedDeferred / __seedHeld (project doc seed.js).
 // Status (small, cheap to read): __autoStatus()
-// Saves itself every 6 h (__autoSave). Manual alternative (no Chrome setting needed): open a helper tab on https://www.tcdb.com/favicon.ico,
-//   run the listener below there, then __autoExport() here.
-//   Listener: const ch=new BroadcastChannel('cardhq-auto');ch.onmessage=e=>{if(!e.data||!e.data.blob)return;const a=document.createElement('a');a.href=URL.createObjectURL(e.data.blob);a.download=e.data.name;document.body.appendChild(a);a.click();ch.postMessage({ack:e.data.name})} The helper saves
-//   cardhq-tcdb-bu-NNN.json.gz to Downloads and acks; only then are the sets freed.
+// Every finished set goes to IndexedDB at once (survives reload). Save via a fresh favicon.ico tab; see __markSaved.
 (async () => {
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   window.__gen = (window.__gen || 0) + 1;
@@ -39,6 +36,11 @@
   }
   for (const d of window.__deferred.concat(window.__held)) window.__have.add('sid:' + d.sid);
   for (const d of window.__imp) window.__have.add('sid:' + d.sid);
+  // Every finished set is written to IndexedDB ('cardhq'/'sets') at once, so a reload or crash loses nothing.
+  window.__idb = await new Promise((res, rej) => { const q = indexedDB.open('cardhq', 1); q.onupgradeneeded = () => q.result.createObjectStore('sets', { keyPath: 'sid' }); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error) });
+  window.__idbPut = (rec) => new Promise(res => { const t = window.__idb.transaction('sets', 'readwrite'); t.objectStore('sets').put(rec); t.oncomplete = () => res(true); t.onerror = () => res(false) });
+  window.__idbAll = () => new Promise(res => { const q = window.__idb.transaction('sets').objectStore('sets').getAll(); q.onsuccess = () => res(q.result) });
+  for (const r of await window.__idbAll()) window.__have.add('sid:' + r.sid);
 
   // throttle: ~40 req/min max, backs off on 429/challenge. Don't loosen (TCDB allows ~42/min per IP).
   // On a Cloudflare check: wait 5 min and retry, never drop the set. ~24 req/min.
@@ -133,7 +135,7 @@
       if (!t) { if (window.__bstat.done) return; await sleep(5000); continue }
       try {
         const sections = await window.__scrapeSet(t);
-        if (sections.length) window.__imp.push({ sid: t.sid, name: t.name, year: t.year, sport: t.sport, sections });
+        if (sections.length) { const rec = { sid: t.sid, name: t.name, year: t.year, sport: t.sport, sections }; await window.__idbPut({ ...rec, saved: null }); window.__imp.push({ sid: t.sid, name: t.name, sport: t.sport, n: sections.length }) }
         else window.__imp.push({ sid: t.sid, name: t.name, sport: t.sport, err: 'empty' });
       } catch (e) { window.__imp.push({ sid: t.sid, name: t.name, sport: t.sport, err: String(e).slice(0, 200) }) }
     }
@@ -141,45 +143,15 @@
 
   // ---- cheap status + export ----
   window.__autoStatus = () => {
-    const T = window.__thr, B = window.__bstat, pend = window.__imp.length - window.__expIdx;
-    return { gen: window.__gen, sport: B.sport, year: B.year, done: B.done, queue: window.__Q.length, scraped: window.__imp.length, unexported: pend, nextFile: window.__expN, saves: (window.__saves || []).slice(-2), ok: T.ok, blocked: T.blk, gapMs: Math.round(T.gap), lastLog: window.__log.slice(-3), fail: window.__fail.length };
+    const T = window.__thr, B = window.__bstat;
+    return { gen: window.__gen, sport: B.sport, year: B.year, done: B.done, queue: window.__Q.length, scraped: window.__imp.length, nextFile: window.__expN, ok: T.ok, blocked: T.blk, gapMs: Math.round(T.gap), lastLog: window.__log.slice(-3), fail: window.__fail.length };
   };
-  window.__autoExport = async (maxSets = 4000) => {
-    const end = Math.min(window.__imp.length, window.__expIdx + maxSets);
-    const recs = window.__imp.slice(window.__expIdx, end).filter(r => !r.err && r.sections);
-    const deferred = window.__deferred.filter(d => !d.exported).map(d => ({ ...d, err: 'deferred' }));
-    const held = window.__held.map(d => ({ ...d, err: 'held' }));
-    if (!recs.length) return { exported: 0, note: 'nothing new' };
-    const name = 'cardhq-tcdb-bu-' + String(window.__expN).padStart(3, '0') + '.json.gz';
-    const json = JSON.stringify(recs.concat(deferred, held));
-    const blob = await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
-    const ch = new BroadcastChannel('cardhq-auto');
-    const ack = await new Promise(res => { const to = setTimeout(() => res(false), 20000); ch.onmessage = e => { if (e.data && e.data.ack === name) { clearTimeout(to); res(true) } }; ch.postMessage({ name, blob }) });
-    ch.close();
-    if (!ack) return { exported: 0, error: 'no ack from helper tab' };
-    for (let i = window.__expIdx; i < end; i++) { window.__imp[i].sections = null; window.__imp[i].exported = true }
-    window.__deferred.forEach(d => d.exported = true);
-    window.__expIdx = end; window.__expN++;
-    return { exported: recs.length, file: name, mb: +(blob.size / 1e6).toFixed(1), rawMb: +(json.length / 1e6).toFixed(1), more: window.__imp.length - window.__expIdx };
-  };
-
-  // Self-save: every 6 h this tab downloads its own batch (needs Chrome's "automatic downloads" allowed
-  // for tcdb.com). The Downloads sweep moves it into the project folder; a scheduled cloud task pushes it.
-  window.__autoSave = async () => {
-    const end = window.__imp.length;
-    const recs = window.__imp.slice(window.__expIdx, end).filter(r => !r.err && r.sections);
-    if (!recs.length) return { saved: 0 };
-    const name = 'cardhq-tcdb-bu-' + String(window.__expN).padStart(3, '0') + '.json.gz';
-    const json = JSON.stringify(recs.concat(window.__held.map(d => ({ ...d, err: 'held' }))));
-    const blob = await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
-    document.body.appendChild(a); a.click(); a.remove();
-    for (let i = window.__expIdx; i < end; i++) { window.__imp[i].sections = null; window.__imp[i].exported = true }
-    window.__expIdx = end; window.__expN++;
-    (window.__saves = window.__saves || []).push({ at: new Date().toISOString(), name, sets: recs.length, mb: +(blob.size / 1e6).toFixed(1) });
-    return window.__saves.at(-1);
-  };
-  (async () => { while (window.__gen === g) { await sleep(6 * 3600e3); if (window.__gen === g) await window.__autoSave().catch(e => window.__log.push('save ' + e)) } })();
+  // Saving: a fresh tab on https://www.tcdb.com/favicon.ico reads unsaved sets from IndexedDB, downloads
+  // cardhq-tcdb-bu-NNN.json.gz, and only after the file is seen on disk are they marked saved:
+  //   await __markSaved(name, sids)   (run in this tab)
+  window.__markSaved = async (name, sids) => { const set = new Set(sids.map(String)); let n = 0; for (const r of await window.__idbAll()) if (set.has(String(r.sid)) && !r.saved) { await window.__idbPut({ sid: r.sid, name: r.name, saved: name }); n++ } return n };
+  clearInterval(window.__titleTimer);
+  window.__titleTimer = setInterval(() => { document.title = window.__cfWait ? '⚠️ VERIFY NEEDED – TCDB' : '✅ Scraping (' + window.__imp.length + ')' }, 5000);
 
   window.__builder();
   window.__worker(g); window.__worker(g);
