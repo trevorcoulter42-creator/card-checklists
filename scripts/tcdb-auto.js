@@ -151,7 +151,7 @@
       try {
         const sections = await window.__scrapeSet(t);
         if (sections.length) { const rec = { sid: t.sid, name: t.name, year: t.year, sport: t.sport, sections }; await window.__idbPut({ ...rec, saved: null }); window.__imp.push({ sid: t.sid, name: t.name, sport: t.sport, n: sections.length }) }
-        else window.__imp.push({ sid: t.sid, name: t.name, sport: t.sport, err: 'empty' });
+        else { await window.__idbPut({ sid: t.sid, name: t.name, saved: 'empty' }); window.__imp.push({ sid: t.sid, name: t.name, sport: t.sport, err: 'empty' }) } // remembered so restarts skip it
       } catch (e) { window.__imp.push({ sid: t.sid, name: t.name, sport: t.sport, err: String(e).slice(0, 200) }) }
       window.__inflight.delete(t);
     }
