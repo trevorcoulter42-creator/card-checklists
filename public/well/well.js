@@ -317,13 +317,14 @@ export async function start(root, { onExit } = {}) {
   const scroller = $('.hw-scroll'), gate = $('.hw-gate'), hint = $('.hw-hint'), panel = $('.hw-panel'), zname = $('.hw-zname')
   // Phones: native scrolling inside the 3D layer is janky (URL bar resizes, momentum), so the descent
   // plays by itself after Enter (AUTO_DUR seconds, a quick drop); tap a card to open it. Desktop scrolls.
-  const autoplay = matchMedia('(pointer: coarse)').matches || innerWidth < 700
-  const AUTO_DUR = 7   // quick drop, like the reference
+  // Everyone autoplays now (Trevor: desktop scroll felt buggy and you shouldn't have to scroll to get in).
+  // The drop plays after Enter, holds a beat, then hands off to the site by itself.
+  const autoplay = true
+  const AUTO_DUR = 7     // quick drop, like the reference
+  const AUTO_HOLD = 1.6  // seconds on the final frame before entering CardHQ
   let autoT = -1
-  if (autoplay) {
-    scroller.style.overflowY = 'hidden'; scroller.style.touchAction = 'none'
-    hint.firstChild.textContent = 'Tap a card to open it'
-  }
+  scroller.style.overflowY = 'hidden'; scroller.style.touchAction = 'none'
+  hint.firstChild.textContent = matchMedia('(pointer: coarse)').matches ? 'Tap a card to open it' : 'Click a card to open it'
   const chEls = [...root.querySelectorAll('.hw-ch')]
 
   let audio = null, muted = true, disposed = false, ready = false
@@ -699,6 +700,7 @@ export async function start(root, { onExit } = {}) {
     if (autoplay) {
       if (autoT >= 0 && !focus) autoT += realDt
       pTarget = autoT < 0 ? 0 : clamp(autoT / AUTO_DUR, 0, 1)
+      if (autoT >= AUTO_DUR + AUTO_HOLD && !focus) exit()
     } else {
       const max = scroller.scrollHeight - scroller.clientHeight
       pTarget = max > 0 ? scroller.scrollTop / max : 0
