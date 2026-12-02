@@ -103,13 +103,17 @@
 
   window.__builder = async () => {
     const B = window.__bstat, seen = new Set();
-    for (const sp of window.__order) {
+    // resume where the last run's builder got to (saved in localStorage), so a restart doesn't re-walk years
+    let resume = null; try { resume = JSON.parse(localStorage.getItem('cardhq-builder') || 'null') } catch (e) {}
+    const order = window.__order.slice(resume && window.__order.includes(resume.sport) ? window.__order.indexOf(resume.sport) : 0);
+    for (const sp of order) {
       B.sport = sp; B.perSport[sp] = { found: 0, queued: 0 };
       const yd = await window.__go('/ViewAll.cfm/sp/' + encodeURIComponent(sp) + '?MODE=Years');
       if (!yd) continue;
       const years = [...new Set([...yd.querySelectorAll('a[href*="/year/"]')].map(a => +(((a.getAttribute('href') || '').match(/\/year\/(\d{4})/) || [])[1])).filter(Boolean))].sort((a, b) => a - b);
       B.perSport[sp].years = years.length;
       for (const y of years) {
+        if (resume && resume.sport === sp && y < resume.year) continue;
         while (window.__Q.length > 300) { if (window.__gen !== g) return; await sleep(10000) }
         if (window.__gen !== g) return;
         B.year = y;
@@ -124,11 +128,15 @@
           B.queued++; B.perSport[sp].queued++;
           window.__enq({ sid: m[1], path: m[2], name, year: y, sport: sp });
         }
+        // only advance the resume point once everything queued so far has been scraped
+        window.__resumeAt = { sport: sp, year: y };
       }
     }
     B.done = true;
   };
 
+  // persist the resume point when the queue has drained past it
+  setInterval(() => { if (window.__resumeAt && window.__Q.length === 0) try { localStorage.setItem('cardhq-builder', JSON.stringify(window.__resumeAt)) } catch (e) {} }, 30000);
   window.__worker = async (gen) => {
     while (window.__gen === gen) {
       const t = window.__Q.shift();
