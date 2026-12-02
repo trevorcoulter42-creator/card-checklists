@@ -15,7 +15,7 @@ for f in "$@"; do
   gunzip -c "$f" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const d=JSON.parse(s);const n=d.filter(x=>!x.err&&!x.repair&&x.sections);require("fs").writeFileSync(process.argv[1],JSON.stringify(n));console.log(process.argv[1],"sets",n.length,"held",d.filter(x=>x.err==="held").length,"deferred",d.filter(x=>x.err==="deferred").length)})' "$out"
   NEW+=("$out")
 done
-MSG="Catalog: TCDB bottom-up auto import ($(basename "$1" .json.gz)$([ $# -gt 1 ] && echo " +$(($#-1))"))
+MSG="Catalog: TCDB bottom-up auto import ($(basename "$1" .json.gz)$(if [ $# -gt 1 ]; then echo " +$(($#-1))"; fi))
 
 $TRAILER"
 for attempt in 1 2 3 4; do
