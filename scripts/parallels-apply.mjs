@@ -3,13 +3,17 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 const args = process.argv.slice(2), WRITE = args.includes('--write')
 const repo = '/home/claude/card-checklists/public/data/'
+// --catalog <dir>: apply to catalog-branch sets (sets/<shard>/<slug>.json) instead of public/data
+const ci = args.indexOf('--catalog'), CAT = ci >= 0 ? args.splice(ci, 2)[1] : null
+const fnv = (s) => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0 } return h }
+const setPath = (slug) => CAT ? `${CAT}/sets/${(fnv(slug) & 0xff).toString(16).padStart(2, '0')}/${slug}.json` : repo + slug + '.json'
 const norm = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').map(w => w.length > 3 ? w.replace(/s$/, '') : w).sort().join(' ')
 let sets = 0, secs = 0, cards = 0
 const bad = []
 for (const f of args.filter(a => !a.startsWith('--'))) {
   for (const r of JSON.parse(readFileSync(f, 'utf8'))) {
     if (!r.parallels || !r.parallels.length) continue
-    const path = repo + r.slug + '.json'
+    const path = setPath(r.slug)
     if (!existsSync(path)) { bad.push(r.slug + ': no file'); continue }
     const set = JSON.parse(readFileSync(path, 'utf8'))
     const byTitle = new Map(set.sections.map(s => [norm(s.title), s]))
