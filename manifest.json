@@ -2,23 +2,23 @@
  "sports": {
   "Non-Sport": {
    "file": "index/non-sport.json",
-   "sets": 11,
-   "cards": 24378
+   "sets": 38,
+   "cards": 31576
   },
   "Baseball": {
    "file": "index/baseball.json",
-   "sets": 219,
-   "cards": 6991
+   "sets": 242,
+   "cards": 23953
   },
   "Basketball": {
    "file": "index/basketball.json",
-   "sets": 3219,
-   "cards": 1025761
+   "sets": 3223,
+   "cards": 1028998
   },
   "Football": {
    "file": "index/football.json",
-   "sets": 4190,
-   "cards": 2357539
+   "sets": 4192,
+   "cards": 2358341
   },
   "Hockey": {
    "file": "index/hockey.json",
@@ -27,8 +27,8 @@
   },
   "Soccer": {
    "file": "index/soccer.json",
-   "sets": 4244,
-   "cards": 1294984
+   "sets": 4256,
+   "cards": 1299741
   },
   "Wrestling": {
    "file": "index/wrestling.json",
@@ -57,8 +57,8 @@
   },
   "Multi-Sport": {
    "file": "index/multi-sport.json",
-   "sets": 2139,
-   "cards": 1436659
+   "sets": 2143,
+   "cards": 1438763
   },
   "Cricket": {
    "file": "index/cricket.json",
@@ -69,13 +69,18 @@
    "file": "index/misc-sports.json",
    "sets": 1704,
    "cards": 298210
+  },
+  "Racing": {
+   "file": "index/racing.json",
+   "sets": 3,
+   "cards": 828
   }
  },
- "sets": 24505,
- "cards": 8287739,
- "updated": "2026-12-06T14:26:56.255Z",
+ "sets": 24580,
+ "cards": 8323627,
+ "updated": "2026-12-06T15:06:47.358Z",
  "visible": {
   "file": "index/visible.json",
-  "sets": 24505
+  "sets": 24580
  }
 }
