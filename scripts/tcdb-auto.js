@@ -117,6 +117,7 @@
       B.perSport[sp].years = years.length;
       for (const y of years) {
         if (resume && resume.sport === sp && y < resume.year) continue;
+        if (window.__minYear && y < window.__minYear) continue; // catch-up pass: only recent years
         while (window.__Q.length > 300) { if (window.__gen !== g) return; await sleep(10000) }
         if (window.__gen !== g) return;
         B.year = y;
