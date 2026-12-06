@@ -17,8 +17,8 @@
   },
   "Football": {
    "file": "index/football.json",
-   "sets": 4181,
-   "cards": 2316306
+   "sets": 4190,
+   "cards": 2357539
   },
   "Hockey": {
    "file": "index/hockey.json",
@@ -71,11 +71,11 @@
    "cards": 298210
   }
  },
- "sets": 24496,
- "cards": 8246506,
- "updated": "2026-12-06T11:24:46.835Z",
+ "sets": 24505,
+ "cards": 8287739,
+ "updated": "2026-12-06T14:26:56.255Z",
  "visible": {
   "file": "index/visible.json",
-  "sets": 24496
+  "sets": 24505
  }
 }
