@@ -43,9 +43,10 @@
   for (const r of await window.__idbAll()) window.__have.add('sid:' + r.sid);
 
   // throttle: backs off on 429/challenge. Don't loosen (TCDB allows ~42/min per IP).
-  // 2026-12-02: slowed to ~6 req/min (10 s gap) after Cloudflare checks at ~24/min; a 10 s test run
+  // 2026-12-06: back to 2.5 s (~24/min). The 10 s gap still got Cloudflare checks about every 30 min, and modern sets
+  // need 50-200 requests each, so 10 s made them take 10-30 min apiece. Earlier note: a 10 s test run
   // had none. On a Cloudflare check: push to Trevor's phone (ntfy topic below), wait 5 min and retry, never drop the set.
-  window.__thr.floor = 10000; window.__thr.gap = 10000; window.__cfWait = 0;
+  window.__thr.floor = 2500; window.__thr.gap = 2500; window.__cfWait = 0;
   window.__ntfyTopic = window.__ntfyTopic || 'cardhq-tcdb-trevor';
   window.__notify = (msg) => { try { window.__of('https://ntfy.sh/' + window.__ntfyTopic, { method: 'POST', body: msg, headers: { Title: 'TCDB verify needed', Priority: 'high', Tags: 'warning' } }).catch(() => {}) } catch (e) {} };
   window.__go = async (u) => {
