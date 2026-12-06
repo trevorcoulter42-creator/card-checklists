@@ -8,7 +8,7 @@
   "Baseball": {
    "file": "index/baseball.json",
    "sets": 242,
-   "cards": 23953
+   "cards": 42507
   },
   "Basketball": {
    "file": "index/basketball.json",
@@ -77,8 +77,8 @@
   }
  },
  "sets": 24580,
- "cards": 8323627,
- "updated": "2026-12-06T15:06:47.358Z",
+ "cards": 8342181,
+ "updated": "2026-12-06T17:44:35.696Z",
  "visible": {
   "file": "index/visible.json",
   "sets": 24580
